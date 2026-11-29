@@ -1,8 +1,20 @@
 import { AlertCircle } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Hero } from '../../components/Hero/Hero';
-import { PersonalSection } from '../../components/Hero/PersonalSection';
-import { TrustStrip } from '../../components/Hero/TrustStrip';
+import {
+  CommunityIntelligenceSection,
+  EverydayChoicesSection,
+  FinalCtaSection,
+} from '../../components/Home/CommunityAndCtaSections';
+import {
+  FamilyProfilesSection,
+  HomeAirSection,
+} from '../../components/Home/HomeAirAndProfilesSections';
+import {
+  DailyRoutineSection,
+  IntroSection,
+} from '../../components/Home/IntroAndRoutineSections';
+import { MeetO2Section } from '../../components/Home/MeetO2Section';
 import { useLocation } from '../../hooks/useLocation';
 import type { AQIResponseMeta } from '../../types/aqi';
 import type { CitySummary, StationWithAQI } from '../../types/station';
@@ -73,8 +85,17 @@ export function HomePage({
         onSelectStation={handleSelectStation}
       />
 
-      <TrustStrip />
-      <PersonalSection />
+      <IntroSection />
+      <DailyRoutineSection />
+      <MeetO2Section />
+      <HomeAirSection />
+      <FamilyProfilesSection />
+      <EverydayChoicesSection />
+      <CommunityIntelligenceSection
+        stationCount={stations.length}
+        cityCount={cities.length}
+      />
+      <FinalCtaSection />
     </>
   );
 }

@@ -360,6 +360,49 @@ function logSafeBaseUrlDiagnostic(baseUrl: string): void {
   );
 }
 
+export const CPCB_PAGE_LIMIT = 1000;
+export const CPCB_MAX_PAGES = 6;
+
+export async function fetchAllCPCBRecords(
+  fetchPage: (
+    offset: number,
+    limit: number
+  ) => Promise<{ records: CPCBRecordRaw[]; total: number }>,
+  pageLimit = CPCB_PAGE_LIMIT,
+  maxPages = CPCB_MAX_PAGES
+): Promise<CPCBRecordRaw[]> {
+  const firstPage = await fetchPage(0, pageLimit);
+  const allRecords: CPCBRecordRaw[] = [...firstPage.records];
+  const initialTotal = firstPage.total;
+
+  if (firstPage.records.length === 0 || allRecords.length >= initialTotal) {
+    return allRecords;
+  }
+
+  let offset = firstPage.records.length;
+  let pagesFetched = 1;
+
+  while (pagesFetched < maxPages && allRecords.length < initialTotal) {
+    const nextPage = await fetchPage(offset, pageLimit);
+    pagesFetched += 1;
+
+    if (nextPage.records.length === 0) {
+      break;
+    }
+
+    allRecords.push(...nextPage.records);
+    offset += nextPage.records.length;
+
+    const effectiveTotal =
+      nextPage.total > 0 ? Math.min(initialTotal, nextPage.total) : initialTotal;
+    if (allRecords.length >= effectiveTotal) {
+      break;
+    }
+  }
+
+  return allRecords;
+}
+
 export async function fetchCPCBData(): Promise<ParsedCPCBResult> {
   const apiKey = process.env.CPCB_API_KEY?.trim();
   const baseUrl =
@@ -372,26 +415,9 @@ export async function fetchCPCBData(): Promise<ParsedCPCBResult> {
 
   logSafeBaseUrlDiagnostic(baseUrl);
 
-  const PAGE_LIMIT = 2000;
-  const MAX_PAGES = 3;
-
-  const firstPage = await fetchCPCBPage(baseUrl, apiKey, 0, PAGE_LIMIT);
-  const allRecords: CPCBRecordRaw[] = [...firstPage.records];
-
-  if (firstPage.records.length === PAGE_LIMIT && firstPage.total > PAGE_LIMIT) {
-    const remainingPages = Math.min(
-      MAX_PAGES - 1,
-      Math.ceil((firstPage.total - PAGE_LIMIT) / PAGE_LIMIT)
-    );
-    const pagePromises: Promise<{ records: CPCBRecordRaw[]; total: number }>[] = [];
-    for (let p = 1; p <= remainingPages; p++) {
-      pagePromises.push(fetchCPCBPage(baseUrl, apiKey, p * PAGE_LIMIT, PAGE_LIMIT));
-    }
-    const extraPages = await Promise.all(pagePromises);
-    for (const page of extraPages) {
-      allRecords.push(...page.records);
-    }
-  }
+  const allRecords = await fetchAllCPCBRecords((offset, limit) =>
+    fetchCPCBPage(baseUrl, apiKey, offset, limit)
+  );
 
   if (allRecords.length === 0) {
     throw new CPCBError('CPCB_EMPTY_DATASET', 'CPCB upstream returned an empty dataset', 502);
