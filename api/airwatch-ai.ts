@@ -74,16 +74,22 @@ async function resolveAuthoritativeStationContext(
 
     let tempC: number | null = sanitizedFallback.tempC;
     if (
+      tempC === null &&
       typeof stationRow.latitude === 'number' &&
       typeof stationRow.longitude === 'number' &&
       Number.isFinite(stationRow.latitude) &&
       Number.isFinite(stationRow.longitude)
     ) {
       try {
-        const weather = await fetchCompactWeather(stationRow.latitude, stationRow.longitude);
+        const weather = await Promise.race([
+          fetchCompactWeather(stationRow.latitude, stationRow.longitude),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('WEATHER_FAST_TIMEOUT')), 2_000)
+          ),
+        ]);
         tempC = weather.tempC;
       } catch {
-        // Keep null/fallback temperature if WeatherAPI is unavailable; never invent temperature.
+        // Keep null temperature if WeatherAPI is slow/unavailable; never invent temperature.
       }
     }
 

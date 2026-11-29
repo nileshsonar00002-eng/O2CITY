@@ -75,8 +75,10 @@ export interface GeminiHandlerResult {
   body: Record<string, unknown>;
 }
 
-const GEMINI_ENDPOINT =
-  'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+export const DEFAULT_GEMINI_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
+] as const;
 const MAX_HISTORY_TURNS = 6;
 const MAX_MESSAGE_CHARS = 350;
 const STALE_MINUTES_THRESHOLD = 180;
@@ -237,16 +239,32 @@ interface CallGeminiOptions {
   apiKey: string | undefined;
   systemInstruction: string;
   contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>;
-  temperature: number;
   maxOutputTokens: number;
   responseMimeType?: string;
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
+  models?: readonly string[];
 }
 
 type CallGeminiOutcome =
-  | { ok: true; text: string }
+  | { ok: true; text: string; model: string }
   | { ok: false; status: number; code: string; error: string };
+
+interface GeminiPart {
+  text?: string;
+  thought?: boolean;
+}
+
+function getCandidateModels(override?: readonly string[]): string[] {
+  if (override && override.length > 0) {
+    return [...override];
+  }
+  const envModel = process.env.GEMINI_MODEL?.trim();
+  if (envModel) {
+    return [envModel, ...DEFAULT_GEMINI_MODELS.filter((m) => m !== envModel)];
+  }
+  return [...DEFAULT_GEMINI_MODELS];
+}
 
 async function callGemini(opts: CallGeminiOptions): Promise<CallGeminiOutcome> {
   const apiKey = opts.apiKey?.trim();
@@ -260,65 +278,97 @@ async function callGemini(opts: CallGeminiOptions): Promise<CallGeminiOutcome> {
   }
 
   const fetchFn = opts.fetchImpl ?? fetch;
+  const models = getCandidateModels(opts.models);
+  let lastFailure: CallGeminiOutcome = {
+    ok: false,
+    status: 502,
+    code: 'GEMINI_HTTP_404',
+    error: 'O2 could not reach Gemini right now. Please try again.',
+  };
 
-  try {
-    const geminiRes = await fetchFn(`${GEMINI_ENDPOINT}?key=${encodeURIComponent(apiKey)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(opts.timeoutMs ?? 12_000),
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: opts.systemInstruction }] },
-        contents: opts.contents,
-        generationConfig: {
-          temperature: opts.temperature,
-          maxOutputTokens: opts.maxOutputTokens,
-          ...(opts.responseMimeType ? { responseMimeType: opts.responseMimeType } : {}),
+  for (const model of models) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+
+    try {
+      const geminiRes = await fetchFn(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
         },
-      }),
-    });
+        signal: AbortSignal.timeout(opts.timeoutMs ?? 8_500),
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: opts.systemInstruction }] },
+          contents: opts.contents,
+          generationConfig: {
+            maxOutputTokens: opts.maxOutputTokens,
+            ...(opts.responseMimeType ? { responseMimeType: opts.responseMimeType } : {}),
+          },
+        }),
+      });
 
-    if (geminiRes.status === 429) {
-      return {
-        ok: false,
-        status: 429,
-        code: 'GEMINI_RATE_LIMITED',
-        error: 'O2 is receiving too many requests right now. Please wait a moment and try again.',
+      if (geminiRes.status === 429) {
+        return {
+          ok: false,
+          status: 429,
+          code: 'GEMINI_RATE_LIMITED',
+          error: 'O2 is receiving too many requests right now. Please wait a moment and try again.',
+        };
+      }
+
+      if (geminiRes.status === 404) {
+        lastFailure = {
+          ok: false,
+          status: 502,
+          code: 'GEMINI_HTTP_404',
+          error: 'O2 could not reach Gemini right now. Please try again.',
+        };
+        continue;
+      }
+
+      if (!geminiRes.ok) {
+        return {
+          ok: false,
+          status: 502,
+          code: `GEMINI_HTTP_${geminiRes.status}`,
+          error: 'O2 could not reach Gemini right now. Please try again.',
+        };
+      }
+
+      const data = (await geminiRes.json()) as {
+        candidates?: Array<{
+          content?: { parts?: GeminiPart[] };
+        }>;
       };
-    }
+      const parts = data.candidates?.[0]?.content?.parts ?? [];
+      const text = parts
+        .filter((part) => !part.thought && typeof part.text === 'string')
+        .map((part) => part.text ?? '')
+        .join('')
+        .trim();
 
-    if (!geminiRes.ok) {
+      if (!text) {
+        lastFailure = {
+          ok: false,
+          status: 502,
+          code: 'GEMINI_EMPTY_RESPONSE',
+          error: 'O2 received an empty response. Please try again.',
+        };
+        continue;
+      }
+
+      return { ok: true, text, model };
+    } catch {
       return {
         ok: false,
         status: 502,
-        code: `GEMINI_HTTP_${geminiRes.status}`,
-        error: 'O2 could not reach Gemini right now. Please try again.',
+        code: 'GEMINI_NETWORK_ERROR',
+        error: 'O2 timed out while thinking. Please try again.',
       };
     }
-
-    const data = (await geminiRes.json()) as {
-      candidates?: Array<{
-        content?: { parts?: Array<{ text?: string }> };
-      }>;
-    };
-    const text = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-    if (!text) {
-      return {
-        ok: false,
-        status: 502,
-        code: 'GEMINI_EMPTY_RESPONSE',
-        error: 'O2 received an empty response. Please try again.',
-      };
-    }
-
-    return { ok: true, text };
-  } catch {
-    return {
-      ok: false,
-      status: 502,
-      code: 'GEMINI_NETWORK_ERROR',
-      error: 'O2 timed out while thinking. Please try again.',
-    };
   }
+
+  return lastFailure;
 }
 
 export async function executeFamilyChat(params: {
@@ -366,8 +416,7 @@ ${JSON.stringify(sanitizedProfile ?? {})}`;
     apiKey: params.apiKey ?? process.env.GEMINI_API_KEY,
     systemInstruction,
     contents: [...priorTurns, { role: 'user', parts: [{ text: currentPrompt }] }],
-    temperature: 0.25,
-    maxOutputTokens: 320,
+    maxOutputTokens: 1024,
     fetchImpl: params.fetchImpl,
   });
 
@@ -470,8 +519,7 @@ ${JSON.stringify(sanitizedProfile ?? {})}`;
     apiKey: params.apiKey ?? process.env.GEMINI_API_KEY,
     systemInstruction,
     contents: [{ role: 'user', parts: [{ text: prompt }] }],
-    temperature: 0.25,
-    maxOutputTokens: 520,
+    maxOutputTokens: 1200,
     responseMimeType: 'application/json',
     fetchImpl: params.fetchImpl,
   });
@@ -529,9 +577,8 @@ export async function executeAnalyticsAI(params: {
     apiKey: params.apiKey ?? process.env.GEMINI_API_KEY,
     systemInstruction,
     contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-    temperature: 0.2,
-    maxOutputTokens: 220,
-    timeoutMs: 10_000,
+    maxOutputTokens: 800,
+    timeoutMs: 8_500,
     fetchImpl: params.fetchImpl,
   });
 

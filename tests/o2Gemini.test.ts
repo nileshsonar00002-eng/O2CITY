@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  DEFAULT_GEMINI_MODELS,
   executeAnalyticsAI,
   executeFamilyChat,
   executeFamilyPlan,
@@ -298,5 +299,85 @@ describe('O2 Gemini AI integration logic', () => {
     const sanitized = sanitizeChatHistory(longHistory);
     assert.equal(sanitized.length, 6);
     assert.equal(sanitized[0]!.text, 'Message 6');
+  });
+
+  it('Uses gemini-3.5-flash-lite primary and gemini-3.8-flash fallback on 404, skips thought parts, uses x-goog-api-key header, and omits temperature', async () => {
+    assert.deepEqual([...DEFAULT_GEMINI_MODELS], [
+      'gemini-3.5-flash-lite',
+      'gemini-3.8-flash',
+    ]);
+
+    const calledUrls: string[] = [];
+    let capturedHeaders: Record<string, string> = {};
+    let capturedGenConfig: Record<string, unknown> = {};
+
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calledUrls.push(url);
+      capturedHeaders = (init?.headers ?? {}) as Record<string, string>;
+      const parsed = JSON.parse(String(init?.body ?? '{}')) as {
+        generationConfig?: Record<string, unknown>;
+      };
+      capturedGenConfig = parsed.generationConfig ?? {};
+
+      if (calledUrls.length === 1) {
+        return new Response('model not found', { status: 404 });
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  { text: 'internal reasoning...', thought: true },
+                  { text: 'Outdoor play should be kept short at 165 AQI.' },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const res = await executeFamilyChat({
+      question: 'Can my child play outside?',
+      stationContext: makeStation({ aqi: 165 }),
+      familyProfile: makeProfile(),
+      apiKey: 'header-secret-key',
+      fetchImpl,
+    });
+
+    assert.equal(res.status, 200);
+    assert.equal(res.body.answer, 'Outdoor play should be kept short at 165 AQI.');
+    assert.deepEqual(calledUrls, [
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent',
+    ]);
+    assert.equal(capturedHeaders['x-goog-api-key'], 'header-secret-key');
+    assert.equal('temperature' in capturedGenConfig, false);
+  });
+
+  it('Stops cleanly and returns 502 GEMINI_HTTP_404 when both primary and fallback models return 404', async () => {
+    const calledUrls: string[] = [];
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      calledUrls.push(String(input));
+      return new Response('model not found', { status: 404 });
+    }) as typeof fetch;
+
+    const res = await executeFamilyChat({
+      question: 'Can my child play outside?',
+      stationContext: makeStation({ aqi: 165 }),
+      familyProfile: makeProfile(),
+      apiKey: 'test-key',
+      fetchImpl,
+    });
+
+    assert.equal(res.status, 502);
+    assert.equal(res.body.code, 'GEMINI_HTTP_404');
+    assert.deepEqual(calledUrls, [
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent',
+    ]);
   });
 });
