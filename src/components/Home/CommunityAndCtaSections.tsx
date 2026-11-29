@@ -151,29 +151,3 @@ export function CommunityIntelligenceSection({
     </section>
   );
 }
-
-export function FinalCtaSection() {
-  return (
-    <section className="border-t border-slate-200/60 bg-gradient-to-b from-emerald-50/50 to-white py-16 sm:py-20">
-      <div className="mx-auto max-w-3xl px-4 text-center sm:px-6 lg:px-8">
-        <ScrollReveal>
-          <h2 className="font-display text-3xl font-extrabold tracking-tight text-slate-900 sm:text-4xl">
-            Better Air Begins With Awareness.
-          </h2>
-          <p className="mt-4 text-base leading-relaxed text-slate-600 sm:text-lg">
-            Stay informed. Make mindful choices. Help your community breathe better.
-          </p>
-          <div className="mt-8">
-            <Link
-              to="/map"
-              className="inline-flex min-h-12 items-center gap-2 rounded-xl bg-slate-900 px-6 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-700"
-            >
-              <span>Explore Air Quality</span>
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
-            </Link>
-          </div>
-        </ScrollReveal>
-      </div>
-    </section>
-  );
-}

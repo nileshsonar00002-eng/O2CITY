@@ -205,9 +205,13 @@ export function Header({ dataStatus: _dataStatus }: HeaderProps) {
               <Link
                 to="/#o2-assistant"
                 onClick={handleMeetO2Click}
-                className="inline-flex w-full items-center gap-1.5 rounded-xl border border-cyan-400/35 bg-gradient-to-r from-emerald-500/25 to-cyan-500/25 px-3.5 py-2 text-sm font-semibold text-cyan-100 shadow-sm transition-all hover:border-cyan-300/60 hover:from-emerald-500/35 hover:to-cyan-500/35 hover:text-white lg:w-auto"
+                className="inline-flex w-full items-center gap-2 rounded-xl border border-cyan-300/60 bg-gradient-to-r from-emerald-400/30 via-teal-400/25 to-cyan-400/35 px-3.5 py-2 text-sm font-bold text-white shadow-[0_0_18px_rgba(34,211,238,0.45)] ring-1 ring-cyan-300/30 transition-all hover:border-cyan-200 hover:shadow-[0_0_24px_rgba(34,211,238,0.65)] lg:w-auto"
               >
-                <Sparkles className="h-3.5 w-3.5 text-cyan-300" aria-hidden="true" />
+                <span className="relative flex h-2 w-2" aria-hidden="true">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cyan-300 opacity-80 motion-reduce:hidden" />
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-cyan-300" />
+                </span>
+                <Sparkles className="h-3.5 w-3.5 text-cyan-200" aria-hidden="true" />
                 <span>Meet O2 AI</span>
               </Link>
             </li>

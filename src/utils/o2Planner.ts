@@ -3,22 +3,27 @@ import type { StationWithAQI } from '../types/station';
 import { getAQIMetaByValue } from './aqi';
 
 export type O2AgeGroup = 'child' | 'adult' | 'senior';
-export type O2Gender = 'male' | 'female' | 'prefer_not_to_say';
-export type O2Routine = 'school' | 'office' | 'outdoors' | 'home' | 'other';
-export type O2Activity =
-  | 'morning_walk'
-  | 'exercise_gym'
-  | 'outdoor_sports'
-  | 'children_play'
-  | 'commuting'
-  | 'other';
+export type O2Gender = 'female' | 'male' | 'prefer_not_to_say';
+export type O2HealthSensitivity =
+  | 'none'
+  | 'asthma'
+  | 'allergies'
+  | 'heart'
+  | 'elderly_care';
+
+export interface O2FamilyMember {
+  id: string;
+  name: string;
+  ageGroup: O2AgeGroup;
+  gender?: O2Gender;
+  sensitivity?: O2HealthSensitivity;
+}
 
 export interface O2FamilyProfile {
+  members: O2FamilyMember[];
   ageGroup: O2AgeGroup;
-  exactAge: string;
-  gender: O2Gender;
-  routine: O2Routine;
-  activities: O2Activity[];
+  exactAge?: string;
+  gender?: O2Gender;
   familyMembers: {
     children: number;
     adults: number;
@@ -26,14 +31,52 @@ export interface O2FamilyProfile {
   };
 }
 
+export type O2PlanStatus = 'go' | 'caution' | 'indoor';
+
 export interface O2PlanCard {
   period: 'MORNING' | 'AFTERNOON' | 'EVENING' | 'AT HOME';
-  title: string;
+  status: O2PlanStatus;
   recommendation: string;
   why: string;
   whatToDo: string;
   whatToAvoid: string;
   dataContext: string;
+}
+
+export interface O2ExposureSummary {
+  outdoorWindow: string;
+  maskAdvice: string;
+  ventilationAdvice: string;
+  statusTone: O2PlanStatus;
+  focusLabel: string;
+}
+
+export const SENSITIVITY_LABELS: Record<O2HealthSensitivity, string> = {
+  none: 'No special sensitivity',
+  asthma: 'Asthma / Breathing',
+  allergies: 'Allergies / Sinus',
+  heart: 'Heart / Sensitive',
+  elderly_care: 'Elderly Care',
+};
+
+export function summarizeFamilyMembers(members: readonly O2FamilyMember[]): {
+  ageGroup: O2AgeGroup;
+  familyMembers: { children: number; adults: number; seniors: number };
+} {
+  let children = 0;
+  let adults = 0;
+  let seniors = 0;
+  for (const m of members) {
+    if (m.ageGroup === 'child') children += 1;
+    else if (m.ageGroup === 'senior') seniors += 1;
+    else adults += 1;
+  }
+  const ageGroup: O2AgeGroup =
+    children > 0 ? 'child' : seniors > 0 ? 'senior' : 'adult';
+  return {
+    ageGroup,
+    familyMembers: { children, adults, seniors },
+  };
 }
 
 export function getLocalTimeGreeting(date = new Date()): string {
@@ -48,161 +91,211 @@ export function getO2FriendlyMessage(
   isStale: boolean
 ): string {
   if (isStale) {
-    return 'Latest CPCB station readings are delayed. Check the station timestamp below before planning prolonged outdoor time.';
+    return 'Latest CPCB station readings are delayed. Check the station timestamp before planning prolonged outdoor time.';
   }
   switch (category) {
     case 'Good':
       return 'Air quality is Good right now — a comfortable window for everyday outdoor routines.';
     case 'Satisfactory':
-      return 'Air quality is Satisfactory. Most routines are comfortable, though unusually sensitive people should pace exertion.';
+      return 'Air quality is Satisfactory. Most routines are comfortable; sensitive members should pace heavy exertion.';
     case 'Moderate':
-      return 'Air quality is Moderate. Children, seniors, and sensitive family members may prefer shorter outdoor sessions.';
+      return 'Air quality is Moderate. Children, seniors, and sensitive members should keep outdoor sessions shorter.';
     case 'Poor':
-      return 'Air quality is Poor. Consider shifting intense outdoor exercise indoors and keeping commutes low-exposure.';
+      return 'Air quality is Poor. Shift vigorous exercise indoors and keep commutes low-exposure.';
     case 'Very Poor':
-      return 'Air quality is Very Poor. Prefer indoor routines today and take extra care for children and senior family members.';
+      return 'Air quality is Very Poor. Prefer indoor routines today and take extra care for children and seniors.';
     case 'Severe':
-      return 'Air quality is Severe. Stay indoors as much as practical and minimize outdoor exposure for the whole family.';
+      return 'Air quality is Severe. Stay indoors as much as practical and minimize outdoor exposure.';
     default:
       return 'Live station reading is currently unavailable. Check nearby stations on the map before heading out.';
   }
 }
 
-function getRoutineLabel(routine: O2Routine): string {
-  switch (routine) {
-    case 'school':
-      return 'School / College commute';
-    case 'office':
-      return 'Office routine';
-    case 'outdoors':
-      return 'Outdoor work';
-    case 'home':
-      return 'Mostly at home';
-    default:
-      return 'Daily routine';
+export function buildO2ExposureSummary(
+  station: StationWithAQI | null,
+  isStale: boolean,
+  members: readonly O2FamilyMember[],
+  selectedMemberId?: string | null
+): O2ExposureSummary {
+  const aqi = station?.aqi ?? null;
+  const targetMembers = selectedMemberId
+    ? members.filter((m) => m.id === selectedMemberId)
+    : members;
+
+  const hasSensitive = targetMembers.some(
+    (m) =>
+      m.ageGroup === 'child' ||
+      m.ageGroup === 'senior' ||
+      (m.sensitivity && m.sensitivity !== 'none')
+  );
+  const focusLabel =
+    selectedMemberId && targetMembers[0]
+      ? `${targetMembers[0].name} (${targetMembers[0].ageGroup})`
+      : `Whole Family (${members.length})`;
+
+  if (aqi === null) {
+    return {
+      outdoorWindow: 'Check Station',
+      maskAdvice: 'Keep Handy',
+      ventilationAdvice: 'Check First',
+      statusTone: 'caution',
+      focusLabel,
+    };
   }
+
+  if (aqi > 200 || (aqi > 150 && hasSensitive)) {
+    return {
+      outdoorWindow: aqi > 300 ? 'Stay Indoors' : 'Max 15–20 min',
+      maskAdvice: 'N95 Outdoors',
+      ventilationAdvice: 'Keep Closed',
+      statusTone: 'indoor',
+      focusLabel,
+    };
+  }
+
+  if (aqi > 100 || (aqi > 50 && hasSensitive) || isStale) {
+    return {
+      outdoorWindow: hasSensitive ? 'Max 30 min' : 'Max 45–60 min',
+      maskAdvice: aqi > 150 ? 'N95 Outdoors' : 'Recommended',
+      ventilationAdvice: 'Brief Cross-Vent',
+      statusTone: 'caution',
+      focusLabel,
+    };
+  }
+
+  return {
+    outdoorWindow: 'Open Window',
+    maskAdvice: 'Optional',
+    ventilationAdvice: 'Fresh Air OK',
+    statusTone: 'go',
+    focusLabel,
+  };
 }
 
 export function buildO2DailyPlan(
   station: StationWithAQI | null,
   tempC: number | null,
   isStale: boolean,
-  profile: O2FamilyProfile
+  profile: O2FamilyProfile,
+  selectedMemberId?: string | null
 ): O2PlanCard[] {
   const aqi = station?.aqi ?? null;
   const meta = getAQIMetaByValue(aqi);
   const category = meta.category;
-  const hasHighRiskMembers =
-    profile.ageGroup === 'child' ||
-    profile.ageGroup === 'senior' ||
+
+  const targetMembers = selectedMemberId
+    ? profile.members.filter((m) => m.id === selectedMemberId)
+    : profile.members;
+  const activeMember = selectedMemberId ? targetMembers[0] : undefined;
+
+  const hasHighRisk =
+    targetMembers.some(
+      (m) =>
+        m.ageGroup === 'child' ||
+        m.ageGroup === 'senior' ||
+        (m.sensitivity && m.sensitivity !== 'none')
+    ) ||
     profile.familyMembers.children > 0 ||
     profile.familyMembers.seniors > 0;
+
+  const hasAsthmaOrHeart = targetMembers.some(
+    (m) => m.sensitivity === 'asthma' || m.sensitivity === 'heart'
+  );
 
   const isUnavailable = aqi === null;
   const isElevated = aqi !== null && aqi > 100;
   const isHigh = aqi !== null && aqi > 200;
-  const memberCaution = hasHighRiskMembers
-    ? ' Extra caution for children and senior citizens.'
-    : '';
+  const needsExtraCare = isHigh || (isElevated && hasHighRisk) || (aqi !== null && aqi > 150 && hasAsthmaOrHeart);
 
+  const tone: O2PlanStatus = isUnavailable
+    ? 'caution'
+    : needsExtraCare
+      ? 'indoor'
+      : isElevated || hasHighRisk
+        ? 'caution'
+        : 'go';
+
+  const subject = activeMember ? activeMember.name : 'Family';
   const stationSummary = station
     ? `${station.city} (${station.stationName}): ${aqi !== null ? `${aqi} AQI · ${category}` : 'AQI unavailable'}${tempC !== null ? ` · ${tempC}°C` : ''}`
     : 'No active station selected';
-
   const staleSuffix = isStale ? ' (Reading delayed)' : '';
-  const forecastNote = 'Hourly AQI forecast unavailable — based on current measured conditions.';
-
-  const hasWalk = profile.activities.includes('morning_walk');
-  const hasGym = profile.activities.includes('exercise_gym');
-  const hasSports = profile.activities.includes('outdoor_sports');
-  const hasKidsPlay =
-    profile.activities.includes('children_play') || profile.familyMembers.children > 0;
-  const hasCommute =
-    profile.activities.includes('commuting') ||
-    profile.routine === 'office' ||
-    profile.routine === 'school';
+  const forecastNote = 'Based on current measured conditions (no invented forecasts).';
 
   return [
     {
       period: 'MORNING',
-      title: 'Outdoor Walk & Exercise Guidance',
+      status: tone,
       recommendation: isUnavailable
-        ? `Live AQI is currently unavailable — check nearby stations before vigorous morning exercise.${memberCaution}`
-        : isHigh
-          ? hasWalk || hasGym
-            ? `Shift vigorous morning exercise indoors and keep any brief outdoor walk light.${memberCaution}`
-            : `Keep morning outdoor time brief and low-intensity.${memberCaution}`
+        ? `${subject}: Check nearby station before outdoor walks`
+        : needsExtraCare
+          ? `${subject}: Keep morning movement indoors`
           : isElevated
-            ? `Pace morning walks and prefer lighter outdoor movement.${memberCaution}`
-            : `Morning air conditions support light outdoor walks and exercise.${memberCaution}`,
+            ? `${subject}: Short 20-min light walk only`
+            : `${subject}: Comfortable window for morning walk`,
       why:
         aqi !== null
-          ? `Current measured AQI is ${aqi} (${category})${hasHighRiskMembers ? ', and your household includes children or senior members who benefit from extra caution' : ''}.`
-          : 'Live AQI reading is currently unavailable; err on the side of moderate pacing.',
-      whatToDo: isHigh
-        ? 'Stretch or exercise indoors; check live station readings before stepping out.'
-        : 'Choose tree-lined lanes away from main traffic roads.',
+          ? `Measured ${aqi} AQI (${category})${hasAsthmaOrHeart ? ' with respiratory/heart sensitivity noted' : hasHighRisk ? ' with child/senior caution' : ''}.`
+          : 'Live AQI is currently unavailable.',
+      whatToDo: needsExtraCare
+        ? 'Indoor stretching or yoga'
+        : 'Walk on tree-lined lanes',
       whatToAvoid: isElevated
-        ? 'Avoid heavy outdoor cardio or jogging near busy intersections.'
-        : 'Avoid idling vehicles near morning pickup points.',
+        ? 'Heavy cardio near traffic'
+        : 'Idling vehicle exhaust',
       dataContext: `${stationSummary}${staleSuffix} · ${forecastNote}`,
     },
     {
       period: 'AFTERNOON',
-      title: 'Outdoor Activity & Commuting Guidance',
-      recommendation: hasCommute
-        ? `For your ${getRoutineLabel(profile.routine).toLowerCase()}, prefer enclosed or shared transit when air quality is ${category}.`
-        : 'Plan errands and midday outdoor tasks around current station readings.',
+      status: isHigh ? 'indoor' : isElevated ? 'caution' : 'go',
+      recommendation: isHigh
+        ? `${subject}: Use enclosed transit; skip outdoor errands`
+        : isElevated
+          ? `${subject}: Wear mask on busy road commutes`
+          : `${subject}: Normal errands & outdoor commutes`,
       why:
         tempC !== null
-          ? `Current measured conditions show ${tempC}°C${aqi !== null ? ` with ${aqi} AQI (${category})` : ''}.`
-          : `Routine context: ${getRoutineLabel(profile.routine)}.`,
+          ? `Measured ${tempC}°C${aqi !== null ? ` and ${aqi} AQI (${category})` : ''}.`
+          : `Based on current ${category} station reading.`,
       whatToDo: isHigh
-        ? 'Use public transit/carpool, keep car windows closed in traffic, and hydrate well.'
-        : 'Combine short errands into a single low-emission trip or walk short distances when comfortable.',
-      whatToAvoid:
-        profile.routine === 'outdoors' || hasSports
-          ? 'Avoid prolonged strenuous outdoor work or sports without breaks when AQI exceeds 200.'
-          : 'Avoid waiting in congested roadside queues with engines running.',
+        ? 'Keep vehicle windows closed'
+        : 'Batch errands into one trip',
+      whatToAvoid: 'Waiting in traffic queues',
       dataContext: `${stationSummary}${staleSuffix}`,
     },
     {
       period: 'EVENING',
-      title: "Children's Play & Family Guidance",
+      status: tone,
       recommendation: isUnavailable
-        ? `Live AQI is unavailable — verify local station readings before prolonged evening outdoor play.${memberCaution}`
-        : isHigh
-          ? hasKidsPlay
-            ? `Prefer indoor play, board games, or reading for children and calm indoor family time.${memberCaution}`
-            : `Keep evening family outings indoors or brief.${memberCaution}`
+        ? `${subject}: Verify AQI before evening outdoor play`
+        : needsExtraCare
+          ? `${subject}: Indoor games & calm family time`
           : isElevated
-            ? `Limit prolonged outdoor play for children and senior citizens; take breaks indoors.${memberCaution}`
-            : `Evening conditions are suitable for relaxed family walks.${memberCaution}`,
-      why: hasHighRiskMembers
-        ? 'Children and older adults breathe more air per body weight or may be more sensitive to particulate matter.'
-        : `Tailored to your family profile and current ${category} reading.`,
-      whatToDo: isHigh
-        ? 'Plan engaging indoor activities and keep drinking water handy.'
-        : 'Stick to parks or courtyards away from evening rush-hour traffic.',
+            ? `${subject}: Brief courtyard break, no dust zones`
+            : `${subject}: Great time for relaxed park walk`,
+      why: hasHighRisk
+        ? 'Children, seniors, and sensitive lungs react faster to fine particulates.'
+        : `Aligned with current ${category} station level.`,
+      whatToDo: needsExtraCare
+        ? 'Indoor board games & hydration'
+        : 'Stay away from main roads',
       whatToAvoid: isElevated
-        ? 'Avoid outdoor play near dusty construction or evening traffic corridors.'
-        : 'Avoid burning dry leaves or garden waste in residential areas.',
+        ? 'Construction dust & rush hour'
+        : 'Dry leaf or waste smoke',
       dataContext: `${stationSummary}${staleSuffix} · ${forecastNote}`,
     },
     {
       period: 'AT HOME',
-      title: 'Practical Indoor Air Quality Suggestions',
+      status: isHigh ? 'indoor' : 'go',
       recommendation: isHigh
-        ? 'Keep windows closed during polluted spells and focus on clean indoor air habits.'
-        : 'Maintain clean indoor surfaces and ventilate briefly when outdoor air looks cleaner.',
+        ? 'Seal windows; run purifier or wet-mop'
+        : 'Damp-mop dust & ventilate briefly',
       why:
         station?.pollutants.pm25 !== null && station?.pollutants.pm25 !== undefined
-          ? `Outdoor PM2.5 is currently measured at ${Math.round(station.pollutants.pm25)} µg/m³.`
-          : 'Indoor air quality is influenced by outdoor particulate entry and indoor sources.',
-      whatToDo:
-        'Use wet mopping instead of dry sweeping, run kitchen exhaust while cooking, and use HEPA filtration if available.',
-      whatToAvoid:
-        'Avoid incense smoke, indoor smoking, aerosol sprays, and dry dusting that kicks up settled particles.',
+          ? `Outdoor PM2.5 is ${Math.round(station.pollutants.pm25)} µg/m³.`
+          : 'Clean indoor air habits lower particle buildup.',
+      whatToDo: 'Wet mop & kitchen exhaust',
+      whatToAvoid: 'Incense, smoke & dry dusting',
       dataContext: 'Indoor AQI is not directly measured unless an indoor sensor is connected.',
     },
   ];

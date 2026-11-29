@@ -80,8 +80,12 @@ export function Hero({
             <button
               type="button"
               onClick={onOpenO2}
-              className="inline-flex min-h-10 shrink-0 items-center gap-2 self-start rounded-full border border-emerald-500/35 bg-[#0b2920] px-4 py-2 text-xs font-bold text-cyan-100 shadow-md shadow-emerald-950/15 transition-all hover:-translate-y-0.5 hover:border-cyan-400/60 hover:bg-[#0e3629] hover:text-white sm:self-auto"
+              className="inline-flex min-h-10 shrink-0 items-center gap-2 self-start rounded-full border border-cyan-300/65 bg-gradient-to-r from-[#0b2920] via-[#0d352b] to-[#0a2f36] px-4 py-2 text-xs font-bold text-white shadow-[0_0_22px_rgba(34,211,238,0.45)] ring-1 ring-cyan-300/35 transition-all hover:-translate-y-0.5 hover:border-cyan-200 hover:shadow-[0_0_28px_rgba(34,211,238,0.7)] sm:self-auto"
             >
+              <span className="relative flex h-2 w-2" aria-hidden="true">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cyan-300 opacity-80 motion-reduce:hidden" />
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-cyan-300" />
+              </span>
               <Sparkles className="h-3.5 w-3.5 text-cyan-300" aria-hidden="true" />
               <span>Meet O2 AI</span>
             </button>

@@ -136,6 +136,18 @@ function buildPopupHtml(station: StationWithAQI): string {
   `;
 }
 
+function logMapDebug(message: string, payload?: unknown): void {
+  if (import.meta.env.DEV) {
+    console.log(message, payload);
+  }
+}
+
+function logMapWarn(message: string, payload?: unknown): void {
+  if (import.meta.env.DEV) {
+    console.warn(message, payload);
+  }
+}
+
 export function AQIMap({
   stations,
   meta: _meta,
@@ -259,7 +271,7 @@ export function AQIMap({
       const cleanLng = Number(lng);
       if (!Number.isFinite(cleanLat) || !Number.isFinite(cleanLng)) return;
 
-      console.log(`[O2CITY Map] Center changed (${reason}):`, {
+      logMapDebug(`[O2CITY Map] Center changed (${reason}):`, {
         lat: cleanLat,
         lng: cleanLng,
         zoom,
@@ -315,14 +327,14 @@ export function AQIMap({
     let debounceTimer: number | undefined;
 
     if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
-      console.warn('[O2CITY GPS] navigator.geolocation unavailable; using Pune fallback:', PUNE_FALLBACK);
+      logMapWarn('[O2CITY GPS] navigator.geolocation unavailable; using Pune fallback:', PUNE_FALLBACK);
     } else {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
           if (cancelled) return;
           const lat = Number(pos.coords.latitude);
           const lng = Number(pos.coords.longitude);
-          console.log('[O2CITY GPS] Initial location acquired:', {
+          logMapDebug('[O2CITY GPS] Initial location acquired:', {
             lat,
             lng,
             accuracy: pos.coords.accuracy,
@@ -334,11 +346,11 @@ export function AQIMap({
             applyMapCenter(lat, lng, INITIAL_ZOOM, 'gps-init');
           } else {
             pendingGpsRef.current = { lat, lng };
-            console.log('[O2CITY GPS] Map not loaded yet; queued GPS center for load event:', { lat, lng });
+            logMapDebug('[O2CITY GPS] Map not loaded yet; queued GPS center for load event:', { lat, lng });
           }
         },
         (err) => {
-          console.warn('[O2CITY GPS] Initial geolocation failed:', {
+          logMapWarn('[O2CITY GPS] Initial geolocation failed:', {
             code: err.code,
             message: err.message,
             fallback: PUNE_FALLBACK,
@@ -372,7 +384,7 @@ export function AQIMap({
             pendingGpsRef.current = null;
             applyMapCenter(pending.lat, pending.lng, INITIAL_ZOOM, 'pending-gps-after-load');
           } else {
-            console.log('[O2CITY Map] Map loaded at initial center:', PUNE_FALLBACK);
+            logMapDebug('[O2CITY Map] Map loaded at initial center:', PUNE_FALLBACK);
           }
         };
 
@@ -398,7 +410,7 @@ export function AQIMap({
                 Math.abs(prev.lat - nextCenter.lat) > 0.001 ||
                 Math.abs(prev.lng - nextCenter.lng) > 0.001;
               if (movedEnough) {
-                console.log('[O2CITY Map] Center changed (user pan/zoom):', nextCenter);
+                logMapDebug('[O2CITY Map] Center changed (user pan/zoom):', nextCenter);
                 return nextCenter;
               }
               return prev;
@@ -559,7 +571,7 @@ export function AQIMap({
 
     selectedMarkerRef.current = highlightMarker;
 
-    console.log('[O2CITY Map] Center changed (selectedStation):', {
+    logMapDebug('[O2CITY Map] Center changed (selectedStation):', {
       lat,
       lng,
       stationName: selectedStation.stationName,

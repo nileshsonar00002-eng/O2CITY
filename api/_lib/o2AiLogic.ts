@@ -34,12 +34,19 @@ export interface FamilyStationContext {
   };
 }
 
+export interface FamilyMemberSummary {
+  ageGroup: string;
+  gender?: string;
+  sensitivity?: string;
+}
+
 export interface FamilyProfileContext {
   ageGroup: string;
   exactAge?: string;
   gender?: string;
-  routine: string;
-  activities: string[];
+  routine?: string;
+  activities?: string[];
+  members?: FamilyMemberSummary[];
   familyMembers: {
     children: number;
     adults: number;
@@ -171,17 +178,37 @@ export function sanitizeFamilyProfile(
       ? raw.gender.trim().slice(0, 24)
       : undefined;
 
+  const sanitizedMembers = Array.isArray(raw.members)
+    ? raw.members
+        .filter((m): m is FamilyMemberSummary => Boolean(m) && typeof m === 'object')
+        .slice(0, 10)
+        .map((m) => ({
+          ageGroup: typeof m.ageGroup === 'string' ? m.ageGroup.trim().slice(0, 24) : 'adult',
+          ...(typeof m.gender === 'string' && m.gender.trim()
+            ? { gender: m.gender.trim().slice(0, 24) }
+            : {}),
+          ...(typeof m.sensitivity === 'string' && m.sensitivity.trim() && m.sensitivity !== 'none'
+            ? { sensitivity: m.sensitivity.trim().slice(0, 32) }
+            : {}),
+        }))
+    : undefined;
+
   return {
     ageGroup: typeof raw.ageGroup === 'string' ? raw.ageGroup.trim().slice(0, 40) : 'Adults',
     ...(exactAge ? { exactAge } : {}),
     ...(gender ? { gender } : {}),
-    routine: typeof raw.routine === 'string' ? raw.routine.trim().slice(0, 40) : 'Office',
-    activities: Array.isArray(raw.activities)
-      ? raw.activities
-          .filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
-          .slice(0, 8)
-          .map((a) => a.trim().slice(0, 40))
-      : [],
+    ...(typeof raw.routine === 'string' && raw.routine.trim()
+      ? { routine: raw.routine.trim().slice(0, 40) }
+      : {}),
+    ...(Array.isArray(raw.activities) && raw.activities.length > 0
+      ? {
+          activities: raw.activities
+            .filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
+            .slice(0, 8)
+            .map((a) => a.trim().slice(0, 40)),
+        }
+      : {}),
+    ...(sanitizedMembers && sanitizedMembers.length > 0 ? { members: sanitizedMembers } : {}),
     familyMembers: {
       children: Math.min(10, Math.max(0, Number(raw.familyMembers?.children ?? 0) || 0)),
       adults: Math.min(10, Math.max(0, Number(raw.familyMembers?.adults ?? 1) || 0)),
@@ -594,7 +621,7 @@ export async function executeFamilyPlan(params: {
     'Return ONLY valid JSON matching: {"plan":[{"period":"MORNING","recommendation":"...","whatToDo":"...","whatToAvoid":"...","why":"..."},...]}.',
     'Rules:',
     '1. Base advice strictly on the provided measured AQI, pollutants, temperature (if non-null), freshness (isDelayed), and family profile.',
-    '2. Keep each field short and family-friendly (recommendation <= 18 words; whatToDo <= 10 words; whatToAvoid <= 10 words; why <= 30 words).',
+    '2. Keep each field ultra-crisp, punchy, and scannable (recommendation <= 10 words; whatToDo <= 6 words; whatToAvoid <= 6 words; why <= 22 words). Avoid long paragraphs.',
     '3. Do NOT fabricate an AQI forecast or claim a future hour will have cleaner air without forecast data.',
     '4. Clearly distinguish measured data from general guidance in "why". If isDelayed is true, mention that station data is delayed/stale. If tempC is null, do not mention a temperature number.',
     '5. Give extra caution if children or seniors are present. Never give medical diagnoses or make gender-based medical assumptions.',
