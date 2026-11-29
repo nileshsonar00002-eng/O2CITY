@@ -33,7 +33,7 @@ export interface AnalyticsAIContextPayload {
 
 export interface AnalyticsAIResponse {
   answer: string;
-  source: 'gemini' | 'deterministic';
+  source: 'groq' | 'deterministic';
 }
 
 const SUMMARY_CACHE_TTL_MS = 5 * 60_000;

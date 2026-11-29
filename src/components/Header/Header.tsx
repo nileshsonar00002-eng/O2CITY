@@ -1,4 +1,4 @@
-import { Menu, X } from 'lucide-react';
+import { Menu, Sparkles, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import type { DataStatus } from '../../types/aqi';
@@ -100,10 +100,25 @@ export function Header({ dataStatus: _dataStatus }: HeaderProps) {
     }
   }, [location.pathname, isWide]);
 
+  const handleMeetO2Click = () => {
+    const menu = menuRef.current;
+    if (menu && menu.matches(':popover-open')) {
+      try {
+        menu.hidePopover();
+      } catch {
+        // Ignore
+      }
+    }
+    if (location.pathname === '/') {
+      const target = document.getElementById('o2-assistant');
+      target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
   return (
     <header
       ref={headerRef}
-      className="site-header is-wide sticky top-0 z-40 border-b border-slate-200/60 bg-white/85 shadow-[0_1px_12px_-4px_rgba(15,23,42,0.06)] backdrop-blur-xl"
+      className="site-header is-wide sticky top-0 z-40 border-b border-emerald-800/40 bg-[#0b2920]/95 text-white shadow-[0_8px_28px_-10px_rgba(6,44,32,0.45)] backdrop-blur-xl"
     >
       <div
         ref={innerRef}
@@ -111,7 +126,7 @@ export function Header({ dataStatus: _dataStatus }: HeaderProps) {
       >
         <Link
           to="/"
-          className="group flex items-center gap-2.5 rounded-lg py-1 pr-2 text-left"
+          className="group flex items-center gap-2.5 rounded-xl py-1 pr-2 text-left transition-opacity hover:opacity-95"
         >
           <svg
             viewBox="0 0 64 54"
@@ -125,20 +140,20 @@ export function Header({ dataStatus: _dataStatus }: HeaderProps) {
               cx="25"
               cy="25"
               r="17"
-              stroke="#0F172A"
+              stroke="#F0FDF4"
               strokeWidth="7.5"
             />
-            {/* Green inner breath arc */}
+            {/* Green/Cyan inner breath arc */}
             <path
               d="M14.5 26.5A10.5 10.5 0 0 0 32.5 32.5"
-              stroke="#16A34A"
+              stroke="#34D399"
               strokeWidth="3.5"
               strokeLinecap="round"
             />
-            {/* White cutout halo for interlocking 2 */}
+            {/* Cutout halo for interlocking 2 */}
             <path
               d="M31.5 27.5C31.5 21.5 36.2 17.5 42.2 17.5C48.2 17.5 52.5 21.2 52.5 26.5C52.5 31.2 49.2 34.4 42.5 39.2L35.5 44.2H53.5"
-              stroke="#FFFFFF"
+              stroke="#0B2920"
               strokeWidth="10.5"
               strokeLinecap="square"
               strokeLinejoin="miter"
@@ -146,17 +161,17 @@ export function Header({ dataStatus: _dataStatus }: HeaderProps) {
             {/* Interlocking 2 */}
             <path
               d="M31.5 27.5C31.5 21.5 36.2 17.5 42.2 17.5C48.2 17.5 52.5 21.2 52.5 26.5C52.5 31.2 49.2 34.4 42.5 39.2L35.5 44.2H53.5"
-              stroke="#0F172A"
+              stroke="#F0FDF4"
               strokeWidth="6.2"
               strokeLinecap="square"
               strokeLinejoin="miter"
             />
           </svg>
           <span className="flex flex-col leading-none">
-            <span className="font-display text-lg font-bold tracking-tight text-slate-900">
+            <span className="font-display text-lg font-bold tracking-tight text-white">
               O2CITY
             </span>
-            <span className="mt-0.5 text-[11px] font-medium tracking-wide text-slate-500">
+            <span className="mt-0.5 text-[11px] font-medium tracking-wide text-emerald-200/80">
               Know Your Air. Live Better.
             </span>
           </span>
@@ -166,7 +181,7 @@ export function Header({ dataStatus: _dataStatus }: HeaderProps) {
           <ul
             ref={menuRef}
             id="o2-site-menu"
-            className="site-menu rounded-2xl border border-slate-200/80 bg-white p-2 shadow-lg lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none"
+            className="site-menu rounded-2xl border border-emerald-700/50 bg-[#0d3126] p-2 shadow-xl lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none"
           >
             {NAV_ITEMS.map((item) => {
               const isCurrent = location.pathname === item.to;
@@ -177,8 +192,8 @@ export function Header({ dataStatus: _dataStatus }: HeaderProps) {
                     aria-current={isCurrent ? 'page' : undefined}
                     className={`relative block rounded-xl px-3.5 py-2 text-sm font-medium transition-all ${
                       isCurrent
-                        ? 'bg-emerald-50/90 font-semibold text-emerald-700 ring-1 ring-emerald-200/70'
-                        : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
+                        ? 'bg-gradient-to-r from-emerald-400/20 to-cyan-400/20 font-semibold text-cyan-200 ring-1 ring-emerald-300/45 shadow-sm'
+                        : 'text-emerald-100/85 hover:bg-white/10 hover:text-white'
                     }`}
                   >
                     {item.label}
@@ -186,11 +201,21 @@ export function Header({ dataStatus: _dataStatus }: HeaderProps) {
                 </li>
               );
             })}
+            <li>
+              <Link
+                to="/#o2-assistant"
+                onClick={handleMeetO2Click}
+                className="inline-flex w-full items-center gap-1.5 rounded-xl border border-cyan-400/35 bg-gradient-to-r from-emerald-500/25 to-cyan-500/25 px-3.5 py-2 text-sm font-semibold text-cyan-100 shadow-sm transition-all hover:border-cyan-300/60 hover:from-emerald-500/35 hover:to-cyan-500/35 hover:text-white lg:w-auto"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-cyan-300" aria-hidden="true" />
+                <span>Meet O2 AI</span>
+              </Link>
+            </li>
           </ul>
 
           <button
             type="button"
-            className="menu-button inline-flex min-h-10 min-w-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 shadow-xs transition-colors hover:bg-slate-50"
+            className="menu-button inline-flex min-h-10 min-w-10 items-center justify-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-900/60 px-3 py-2 text-sm font-medium text-emerald-50 shadow-xs transition-colors hover:bg-emerald-800/70"
             popoverTarget="o2-site-menu"
             popoverTargetAction="toggle"
             aria-controls="o2-site-menu"

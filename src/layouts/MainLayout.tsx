@@ -10,23 +10,24 @@ interface MainLayoutProps {
 
 export function MainLayout({ dataStatus, children }: MainLayoutProps) {
   return (
-    <div className="relative flex min-h-dvh flex-col overflow-x-clip bg-[#fafcfe] text-slate-900">
+    <div className="relative flex min-h-dvh flex-col overflow-x-clip bg-[#f2faf6] text-slate-900">
       {/* Subtle Atmospheric Ambient Backdrop */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
       >
-        {/* Soft sky-blue & mint-green atmospheric gradients */}
-        <div className="absolute -top-32 -left-24 h-[460px] w-[460px] rounded-full bg-sky-200/25 blur-3xl" />
-        <div className="absolute top-12 right-[-8%] h-[420px] w-[420px] rounded-full bg-emerald-200/20 blur-3xl" />
-        <div className="absolute bottom-0 left-1/3 h-[380px] w-[520px] rounded-full bg-teal-100/20 blur-3xl" />
+        {/* Soft mint-green & subtle cyan radial atmospheric glow */}
+        <div className="absolute -top-28 left-1/2 h-[540px] w-[780px] -translate-x-1/2 rounded-full bg-gradient-to-br from-emerald-200/35 via-teal-100/30 to-cyan-200/25 blur-3xl" />
+        <div className="absolute -top-24 -left-24 h-[420px] w-[420px] rounded-full bg-emerald-200/25 blur-3xl" />
+        <div className="absolute top-36 right-[-8%] h-[420px] w-[420px] rounded-full bg-cyan-200/20 blur-3xl" />
+        <div className="absolute bottom-0 left-1/3 h-[380px] w-[520px] rounded-full bg-emerald-100/25 blur-3xl" />
 
-        {/* Minimal abstract airflow curves & atmospheric particles */}
+        {/* Minimal abstract airflow curves, leaf silhouettes & atmospheric particles */}
         <svg
           viewBox="0 0 1440 700"
           fill="none"
           preserveAspectRatio="xMidYMin slice"
-          className="h-full w-full opacity-[0.38]"
+          className="h-full w-full opacity-[0.45]"
         >
           <path
             d="M-60 155C220 95 430 225 740 165C1020 110 1230 185 1500 125"
@@ -44,10 +45,21 @@ export function MainLayout({ dataStatus, children }: MainLayoutProps) {
             strokeWidth="0.9"
             strokeDasharray="4 6"
           />
+          {/* Subtle leaf silhouettes */}
+          <path
+            d="M145 110C155 96 176 96 184 110C172 118 156 118 145 110Z"
+            fill="#10B981"
+            fillOpacity="0.1"
+          />
+          <path
+            d="M1285 152C1298 136 1320 138 1328 153C1315 161 1297 161 1285 152Z"
+            fill="#14B8A6"
+            fillOpacity="0.1"
+          />
           <circle cx="195" cy="138" r="2.2" fill="#10B981" fillOpacity="0.28" />
-          <circle cx="510" cy="186" r="1.8" fill="#0EA5E9" fillOpacity="0.26" />
+          <circle cx="510" cy="186" r="1.8" fill="#06B6D4" fillOpacity="0.24" />
           <circle cx="940" cy="142" r="2.5" fill="#14B8A6" fillOpacity="0.24" />
-          <circle cx="1265" cy="176" r="2" fill="#0EA5E9" fillOpacity="0.25" />
+          <circle cx="1265" cy="176" r="2" fill="#06B6D4" fillOpacity="0.24" />
           <circle cx="340" cy="398" r="2" fill="#10B981" fillOpacity="0.2" />
           <circle cx="1115" cy="378" r="2.2" fill="#14B8A6" fillOpacity="0.2" />
           <defs>

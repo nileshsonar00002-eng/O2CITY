@@ -70,15 +70,14 @@ export interface AirwatchRequestBody {
   familyProfile?: FamilyProfileContext;
 }
 
-export interface GeminiHandlerResult {
+export interface AIHandlerResult {
   status: number;
   body: Record<string, unknown>;
 }
 
-export const DEFAULT_GEMINI_MODELS = [
-  'gemini-3.5-flash-lite',
-  'gemini-3.8-flash',
-] as const;
+export const GROQ_CHAT_COMPLETIONS_URL =
+  'https://api.groq.com/openai/v1/chat/completions';
+export const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
 const MAX_HISTORY_TURNS = 6;
 const MAX_MESSAGE_CHARS = 350;
 const STALE_MINUTES_THRESHOLD = 180;
@@ -155,10 +154,15 @@ export function sanitizeFamilyProfile(
     typeof raw.exactAge === 'string' && raw.exactAge.trim()
       ? raw.exactAge.trim().slice(0, 12)
       : undefined;
+  const gender =
+    typeof raw.gender === 'string' && raw.gender.trim()
+      ? raw.gender.trim().slice(0, 24)
+      : undefined;
 
   return {
     ageGroup: typeof raw.ageGroup === 'string' ? raw.ageGroup.trim().slice(0, 40) : 'Adults',
     ...(exactAge ? { exactAge } : {}),
+    ...(gender ? { gender } : {}),
     routine: typeof raw.routine === 'string' ? raw.routine.trim().slice(0, 40) : 'Office',
     activities: Array.isArray(raw.activities)
       ? raw.activities
@@ -235,140 +239,147 @@ export function buildDeterministicExplanation(
   return [aqiPart, trendPart, geoPart, outlookPart].filter(Boolean).join(' ');
 }
 
-interface CallGeminiOptions {
-  apiKey: string | undefined;
-  systemInstruction: string;
-  contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>;
-  maxOutputTokens: number;
-  responseMimeType?: string;
-  timeoutMs?: number;
-  fetchImpl?: typeof fetch;
-  models?: readonly string[];
+export interface GroqMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
 }
 
-type CallGeminiOutcome =
+interface CallGroqOptions {
+  apiKey: string | undefined;
+  model?: string;
+  messages: GroqMessage[];
+  temperature: number;
+  maxTokens: number;
+  jsonMode?: boolean;
+  timeoutMs?: number;
+  fetchImpl?: typeof fetch;
+}
+
+type CallGroqOutcome =
   | { ok: true; text: string; model: string }
   | { ok: false; status: number; code: string; error: string };
 
-interface GeminiPart {
-  text?: string;
-  thought?: boolean;
+export function resolveGroqModel(override?: string): string {
+  const trimmedOverride = override?.trim();
+  if (trimmedOverride) return trimmedOverride;
+  const envModel = process.env.GROQ_MODEL?.trim();
+  return envModel || DEFAULT_GROQ_MODEL;
 }
 
-function getCandidateModels(override?: readonly string[]): string[] {
-  if (override && override.length > 0) {
-    return [...override];
+function mapGroqHttpError(status: number): {
+  status: number;
+  code: string;
+  error: string;
+} {
+  if (status === 401) {
+    return {
+      status: 502,
+      code: 'GROQ_UNAUTHORIZED',
+      error: 'O2 AI authentication is invalid or missing on the server.',
+    };
   }
-  const envModel = process.env.GEMINI_MODEL?.trim();
-  if (envModel) {
-    return [envModel, ...DEFAULT_GEMINI_MODELS.filter((m) => m !== envModel)];
+  if (status === 403) {
+    return {
+      status: 502,
+      code: 'GROQ_FORBIDDEN',
+      error: 'O2 AI access is currently restricted on the server.',
+    };
   }
-  return [...DEFAULT_GEMINI_MODELS];
+  if (status === 429) {
+    return {
+      status: 429,
+      code: 'GROQ_RATE_LIMITED',
+      error: 'O2 is receiving too many requests right now. Please wait a moment and try again.',
+    };
+  }
+  if (status === 400) {
+    return {
+      status: 400,
+      code: 'GROQ_BAD_REQUEST',
+      error: 'O2 could not process this AI request. Please check your input or model configuration.',
+    };
+  }
+  if (status === 404) {
+    return {
+      status: 502,
+      code: 'GROQ_NOT_FOUND',
+      error: 'Configured O2 AI model or endpoint was not found.',
+    };
+  }
+  if (status === 500 || status === 502 || status === 503) {
+    return {
+      status: 502,
+      code: 'GROQ_UPSTREAM_ERROR',
+      error: 'O2 AI upstream service is temporarily unavailable. Please try again.',
+    };
+  }
+  return {
+    status: 502,
+    code: `GROQ_HTTP_${status}`,
+    error: 'O2 could not reach the AI service right now. Please try again.',
+  };
 }
 
-async function callGemini(opts: CallGeminiOptions): Promise<CallGeminiOutcome> {
+async function callGroq(opts: CallGroqOptions): Promise<CallGroqOutcome> {
   const apiKey = opts.apiKey?.trim();
   if (!apiKey) {
     return {
       ok: false,
       status: 503,
-      code: 'GEMINI_ENV_MISSING',
+      code: 'GROQ_ENV_MISSING',
       error: 'O2 AI assistant is not configured on this server yet.',
     };
   }
 
+  const model = resolveGroqModel(opts.model);
   const fetchFn = opts.fetchImpl ?? fetch;
-  const models = getCandidateModels(opts.models);
-  let lastFailure: CallGeminiOutcome = {
-    ok: false,
-    status: 502,
-    code: 'GEMINI_HTTP_404',
-    error: 'O2 could not reach Gemini right now. Please try again.',
-  };
 
-  for (const model of models) {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+  try {
+    const groqRes = await fetchFn(GROQ_CHAT_COMPLETIONS_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      signal: AbortSignal.timeout(opts.timeoutMs ?? 8_500),
+      body: JSON.stringify({
+        model,
+        messages: opts.messages,
+        temperature: opts.temperature,
+        max_tokens: opts.maxTokens,
+        ...(opts.jsonMode ? { response_format: { type: 'json_object' } } : {}),
+      }),
+    });
 
-    try {
-      const geminiRes = await fetchFn(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        signal: AbortSignal.timeout(opts.timeoutMs ?? 8_500),
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: opts.systemInstruction }] },
-          contents: opts.contents,
-          generationConfig: {
-            maxOutputTokens: opts.maxOutputTokens,
-            ...(opts.responseMimeType ? { responseMimeType: opts.responseMimeType } : {}),
-          },
-        }),
-      });
+    if (!groqRes.ok) {
+      const mapped = mapGroqHttpError(groqRes.status);
+      return { ok: false, ...mapped };
+    }
 
-      if (geminiRes.status === 429) {
-        return {
-          ok: false,
-          status: 429,
-          code: 'GEMINI_RATE_LIMITED',
-          error: 'O2 is receiving too many requests right now. Please wait a moment and try again.',
-        };
-      }
-
-      if (geminiRes.status === 404) {
-        lastFailure = {
-          ok: false,
-          status: 502,
-          code: 'GEMINI_HTTP_404',
-          error: 'O2 could not reach Gemini right now. Please try again.',
-        };
-        continue;
-      }
-
-      if (!geminiRes.ok) {
-        return {
-          ok: false,
-          status: 502,
-          code: `GEMINI_HTTP_${geminiRes.status}`,
-          error: 'O2 could not reach Gemini right now. Please try again.',
-        };
-      }
-
-      const data = (await geminiRes.json()) as {
-        candidates?: Array<{
-          content?: { parts?: GeminiPart[] };
-        }>;
-      };
-      const parts = data.candidates?.[0]?.content?.parts ?? [];
-      const text = parts
-        .filter((part) => !part.thought && typeof part.text === 'string')
-        .map((part) => part.text ?? '')
-        .join('')
-        .trim();
-
-      if (!text) {
-        lastFailure = {
-          ok: false,
-          status: 502,
-          code: 'GEMINI_EMPTY_RESPONSE',
-          error: 'O2 received an empty response. Please try again.',
-        };
-        continue;
-      }
-
-      return { ok: true, text, model };
-    } catch {
+    const data = (await groqRes.json()) as {
+      choices?: Array<{
+        message?: { content?: string | null };
+      }>;
+    };
+    const text = data.choices?.[0]?.message?.content?.trim();
+    if (!text) {
       return {
         ok: false,
         status: 502,
-        code: 'GEMINI_NETWORK_ERROR',
-        error: 'O2 timed out while thinking. Please try again.',
+        code: 'GROQ_EMPTY_RESPONSE',
+        error: 'O2 received an empty response. Please try again.',
       };
     }
-  }
 
-  return lastFailure;
+    return { ok: true, text, model };
+  } catch {
+    return {
+      ok: false,
+      status: 502,
+      code: 'GROQ_NETWORK_ERROR',
+      error: 'O2 timed out while thinking. Please try again.',
+    };
+  }
 }
 
 export async function executeFamilyChat(params: {
@@ -377,8 +388,9 @@ export async function executeFamilyChat(params: {
   stationContext: FamilyStationContext;
   familyProfile?: Partial<FamilyProfileContext> | null;
   apiKey?: string;
+  model?: string;
   fetchImpl?: typeof fetch;
-}): Promise<GeminiHandlerResult> {
+}): Promise<AIHandlerResult> {
   const question = params.question.trim().slice(0, MAX_MESSAGE_CHARS);
   if (!question) {
     return { status: 400, body: { error: 'Please enter a question for O2.' } };
@@ -390,18 +402,18 @@ export async function executeFamilyChat(params: {
     'Rules you MUST follow:',
     '1. Give a short, direct answer first (3 to 5 sentences total). Avoid sounding like a technical AQI report.',
     '2. Refer to the actual measured AQI, category, station name, and available temperature.',
-    '3. Consider the family profile (age group, routine, activities, children/adults/seniors counts) and give extra caution for children and senior citizens without unsupported medical claims.',
+    '3. Consider the family profile (age group, optional age, routine, activities, children/adults/seniors counts) and give extra caution for children and senior citizens without unsupported medical claims.',
     '4. When outdoor activity should be limited, suggest a practical indoor or lower-exposure alternative.',
     '5. You are NOT a medical diagnosis tool. Never guarantee outdoor activity is safe and never make gender-based medical assumptions.',
-    '6. Use ONLY the provided measured station readings and WeatherAPI temperature. Never invent AQI values, temperatures, or hourly forecasts.',
-    '7. If isDelayed is true or AQI is null/unavailable, clearly warn the user that station readings are delayed or unavailable.',
+    '6. Use ONLY the provided measured station readings and WeatherAPI temperature. Never invent AQI values, temperatures, pollutant values, or hourly forecasts.',
+    '7. If isDelayed is true or AQI is null/unavailable, clearly warn the user that station readings are delayed/stale or unavailable.',
     '8. If tempC is null, state temperature is unavailable or omit temperature—never guess it.',
   ].join(' ');
 
   const sanitizedProfile = sanitizeFamilyProfile(params.familyProfile);
-  const priorTurns = sanitizeChatHistory(params.history).map((turn) => ({
-    role: (turn.role === 'assistant' ? 'model' : 'user') as 'user' | 'model',
-    parts: [{ text: turn.text }],
+  const priorTurns: GroqMessage[] = sanitizeChatHistory(params.history).map((turn) => ({
+    role: turn.role,
+    content: turn.text,
   }));
 
   const currentPrompt = `User question: ${question}
@@ -412,11 +424,16 @@ ${JSON.stringify(params.stationContext)}
 Household Profile:
 ${JSON.stringify(sanitizedProfile ?? {})}`;
 
-  const result = await callGemini({
-    apiKey: params.apiKey ?? process.env.GEMINI_API_KEY,
-    systemInstruction,
-    contents: [...priorTurns, { role: 'user', parts: [{ text: currentPrompt }] }],
-    maxOutputTokens: 1024,
+  const result = await callGroq({
+    apiKey: params.apiKey ?? process.env.GROQ_API_KEY,
+    model: params.model,
+    messages: [
+      { role: 'system', content: systemInstruction },
+      ...priorTurns,
+      { role: 'user', content: currentPrompt },
+    ],
+    temperature: 0.25,
+    maxTokens: 450,
     fetchImpl: params.fetchImpl,
   });
 
@@ -431,7 +448,7 @@ ${JSON.stringify(sanitizedProfile ?? {})}`;
     status: 200,
     body: {
       answer: result.text,
-      source: 'gemini',
+      source: 'groq',
       stationContext: params.stationContext,
     },
   };
@@ -494,8 +511,9 @@ export async function executeFamilyPlan(params: {
   stationContext: FamilyStationContext;
   familyProfile?: Partial<FamilyProfileContext> | null;
   apiKey?: string;
+  model?: string;
   fetchImpl?: typeof fetch;
-}): Promise<GeminiHandlerResult> {
+}): Promise<AIHandlerResult> {
   const systemInstruction = [
     'You are O2, Your Personal Family Air Assistant inside O2CITY.',
     'Generate a concise, practical daily air-awareness plan organized into exactly 4 periods: MORNING, AFTERNOON, EVENING, AT HOME.',
@@ -503,9 +521,9 @@ export async function executeFamilyPlan(params: {
     'Rules:',
     '1. Base advice strictly on the provided measured AQI, pollutants, temperature (if non-null), freshness (isDelayed), and family profile.',
     '2. Keep each field short and family-friendly (recommendation <= 18 words; whatToDo <= 10 words; whatToAvoid <= 10 words; why <= 30 words).',
-    '3. Do NOT invent hourly AQI forecasts or claim a future hour will have cleaner air without forecast data.',
-    '4. Clearly distinguish measured data from general guidance in "why". If isDelayed is true, mention that station data is delayed. If tempC is null, do not mention a temperature number.',
-    '5. Give extra caution if children or seniors are present. Never give medical diagnoses.',
+    '3. Do NOT fabricate an AQI forecast or claim a future hour will have cleaner air without forecast data.',
+    '4. Clearly distinguish measured data from general guidance in "why". If isDelayed is true, mention that station data is delayed/stale. If tempC is null, do not mention a temperature number.',
+    '5. Give extra caution if children or seniors are present. Never give medical diagnoses or make gender-based medical assumptions.',
   ].join(' ');
 
   const sanitizedProfile = sanitizeFamilyProfile(params.familyProfile);
@@ -515,12 +533,16 @@ ${JSON.stringify(params.stationContext)}
 Household Profile:
 ${JSON.stringify(sanitizedProfile ?? {})}`;
 
-  const result = await callGemini({
-    apiKey: params.apiKey ?? process.env.GEMINI_API_KEY,
-    systemInstruction,
-    contents: [{ role: 'user', parts: [{ text: prompt }] }],
-    maxOutputTokens: 1200,
-    responseMimeType: 'application/json',
+  const result = await callGroq({
+    apiKey: params.apiKey ?? process.env.GROQ_API_KEY,
+    model: params.model,
+    messages: [
+      { role: 'system', content: systemInstruction },
+      { role: 'user', content: prompt },
+    ],
+    temperature: 0.25,
+    maxTokens: 700,
+    jsonMode: true,
     fetchImpl: params.fetchImpl,
   });
 
@@ -537,7 +559,7 @@ ${JSON.stringify(sanitizedProfile ?? {})}`;
       status: 502,
       body: {
         error: 'O2 received an invalid daily plan format. Showing measured baseline plan.',
-        code: 'GEMINI_INVALID_PLAN',
+        code: 'GROQ_INVALID_PLAN',
       },
     };
   }
@@ -546,7 +568,7 @@ ${JSON.stringify(sanitizedProfile ?? {})}`;
     status: 200,
     body: {
       plan,
-      source: 'gemini',
+      source: 'groq',
       stationContext: params.stationContext,
     },
   };
@@ -556,8 +578,9 @@ export async function executeAnalyticsAI(params: {
   question?: string;
   context?: AnalyticsAIContext;
   apiKey?: string;
+  model?: string;
   fetchImpl?: typeof fetch;
-}): Promise<GeminiHandlerResult> {
+}): Promise<AIHandlerResult> {
   const ctx = params.context;
   if (!ctx || typeof ctx !== 'object') {
     return { status: 400, body: { error: 'Structured analytics context is required.' } };
@@ -573,11 +596,15 @@ export async function executeAnalyticsAI(params: {
     ? `Question: ${question}\n\nVerified O2CITY Analytics JSON:\n${JSON.stringify(ctx)}`
     : `Summarize what changed, what is driving today's air quality, which areas are most affected, and what users should understand.\n\nVerified O2CITY Analytics JSON:\n${JSON.stringify(ctx)}`;
 
-  const result = await callGemini({
-    apiKey: params.apiKey ?? process.env.GEMINI_API_KEY,
-    systemInstruction,
-    contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-    maxOutputTokens: 800,
+  const result = await callGroq({
+    apiKey: params.apiKey ?? process.env.GROQ_API_KEY,
+    model: params.model,
+    messages: [
+      { role: 'system', content: systemInstruction },
+      { role: 'user', content: userPrompt },
+    ],
+    temperature: 0.2,
+    maxTokens: 280,
     timeoutMs: 8_500,
     fetchImpl: params.fetchImpl,
   });
@@ -591,6 +618,6 @@ export async function executeAnalyticsAI(params: {
 
   return {
     status: 200,
-    body: { answer: result.text, source: 'gemini' },
+    body: { answer: result.text, source: 'groq' },
   };
 }

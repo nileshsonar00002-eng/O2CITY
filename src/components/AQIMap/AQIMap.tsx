@@ -585,9 +585,9 @@ export function AQIMap({
   }, [mapReady, nearbyStations, selectedStation]);
 
   return (
-    <div className="overflow-hidden rounded-3xl border border-slate-200/90 bg-white shadow-lg shadow-slate-900/5">
+    <div className="overflow-hidden rounded-[28px] border border-emerald-500/25 bg-[#f9fdfb] shadow-[0_22px_50px_-20px_rgba(6,78,59,0.22)] ring-1 ring-cyan-500/10">
       {/* Map Header */}
-      <div className="relative z-10 flex flex-col gap-2 border-b border-slate-100 bg-white px-4 py-2 lg:flex-row lg:items-center lg:justify-between">
+      <div className="relative z-10 flex flex-col gap-2 border-b border-emerald-100/90 bg-gradient-to-r from-[#f7fcfa] via-white to-[#f5fbfb] px-4 py-2.5 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex shrink-0 items-center gap-2">
           <span className="relative flex h-2.5 w-2.5" aria-hidden="true">
             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75 motion-reduce:hidden" />
@@ -613,7 +613,7 @@ export function AQIMap({
               value={effectiveState}
               disabled={isLoading || availableStates.length === 0}
               onChange={(e) => handleStateChange(e.target.value)}
-              className="h-7 min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2 text-[11px] font-medium text-slate-800 shadow-2xs transition-colors focus:border-emerald-500 focus:outline-none disabled:bg-slate-50 disabled:text-slate-400"
+              className="h-7 min-w-0 flex-1 rounded-lg border border-emerald-200/90 bg-emerald-50/60 px-2.5 text-[11px] font-medium text-slate-800 shadow-2xs transition-all hover:border-emerald-300 focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:outline-none disabled:bg-slate-50 disabled:text-slate-400"
             >
               {availableStates.length === 0 ? (
                 <option value="">Loading...</option>
@@ -640,7 +640,7 @@ export function AQIMap({
               value={effectiveCity}
               disabled={isLoading || availableCities.length === 0}
               onChange={(e) => handleCityChange(e.target.value)}
-              className="h-7 min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2 text-[11px] font-medium text-slate-800 shadow-2xs transition-colors focus:border-emerald-500 focus:outline-none disabled:bg-slate-50 disabled:text-slate-400"
+              className="h-7 min-w-0 flex-1 rounded-lg border border-emerald-200/90 bg-emerald-50/60 px-2.5 text-[11px] font-medium text-slate-800 shadow-2xs transition-all hover:border-emerald-300 focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:outline-none disabled:bg-slate-50 disabled:text-slate-400"
             >
               {availableCities.length === 0 ? (
                 <option value="">Loading...</option>
@@ -668,7 +668,7 @@ export function AQIMap({
                 value={effectiveStationId}
                 disabled={isLoading || availableStations.length === 0}
                 onChange={(e) => handleStationChange(e.target.value)}
-                className="h-7 w-full rounded-md border border-slate-200 bg-white pr-6 pl-2 text-[11px] font-medium text-slate-800 shadow-2xs transition-colors focus:border-emerald-500 focus:outline-none disabled:bg-slate-50 disabled:text-slate-400"
+                className="h-7 w-full rounded-lg border border-emerald-200/90 bg-emerald-50/60 pr-6 pl-2.5 text-[11px] font-medium text-slate-800 shadow-2xs transition-all hover:border-emerald-300 focus:border-emerald-600 focus:bg-white focus:ring-2 focus:ring-emerald-500/20 focus:outline-none disabled:bg-slate-50 disabled:text-slate-400"
               >
                 {availableStations.length === 0 ? (
                   <option value="">Loading...</option>

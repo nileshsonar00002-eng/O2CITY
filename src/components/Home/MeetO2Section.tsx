@@ -60,6 +60,9 @@ interface MeetO2SectionProps {
   isLoading: boolean;
   locationStatus: LocationStatus;
   onUseMyLocation: () => void;
+  requestedScreen?: { screen: O2Screen; nonce: number } | null;
+  groqActive?: boolean;
+  onGroqStatusChange?: (active: boolean) => void;
 }
 
 type O2Screen = 'welcome' | 'home' | 'family' | 'plan' | 'ask';
@@ -322,6 +325,9 @@ export function MeetO2Section({
   isLoading,
   locationStatus,
   onUseMyLocation,
+  requestedScreen,
+  groqActive = false,
+  onGroqStatusChange,
 }: MeetO2SectionProps) {
   const frameRef = useRef<HTMLDivElement>(null);
   const [screen, setScreen] = useState<O2Screen>('welcome');
@@ -363,6 +369,15 @@ export function MeetO2Section({
       // Ignore storage quota errors
     }
   }, [profile]);
+
+  useEffect(() => {
+    if (!requestedScreen) return;
+    const timer = window.setTimeout(() => {
+      setScreen(requestedScreen.screen);
+      frameRef.current?.scrollTo({ left: 0 });
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [requestedScreen]);
 
   const { weather, isLoading: isWeatherLoading } = useWeather(
     station?.latitude ?? null,
@@ -439,6 +454,7 @@ export function MeetO2Section({
     familyProfile: {
       ageGroup: profile.ageGroup,
       exactAge: profile.exactAge,
+      gender: profile.gender,
       routine: profile.routine,
       activities: profile.activities,
       familyMembers: profile.familyMembers,
@@ -494,7 +510,9 @@ export function MeetO2Section({
         }))
       );
       setAiPlanSignature(planSignature);
+      onGroqStatusChange?.(true);
     } catch (err) {
+      onGroqStatusChange?.(false);
       setPlanError(
         err instanceof Error
           ? err.message
@@ -597,7 +615,9 @@ export function MeetO2Section({
         },
       ]);
       setLastFailedQuestion(null);
+      onGroqStatusChange?.(true);
     } catch (err) {
+      onGroqStatusChange?.(false);
       setAiError(
         err instanceof Error
           ? err.message
@@ -1134,9 +1154,16 @@ export function MeetO2Section({
                     <div className="flex items-center gap-3">
                       <O2AtmosphericOrb category={aqiMeta.category} compact />
                       <div>
-                        <p className="font-display text-sm font-bold text-white">
-                          O2 Intelligence
-                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="font-display text-sm font-bold text-white">
+                            O2 Intelligence
+                          </p>
+                          {groqActive && (
+                            <span className="rounded-full border border-cyan-400/30 bg-cyan-500/15 px-2 py-0.5 text-[9px] font-semibold text-cyan-200">
+                              Powered by Groq AI
+                            </span>
+                          )}
+                        </div>
                         <p className="text-[11px] text-cyan-200/75">
                           {station ? `${station.city} · ${aqiValue ?? '—'} AQI` : 'Live station context'}
                         </p>

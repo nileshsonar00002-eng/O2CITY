@@ -139,7 +139,7 @@ export function AnalyticsPage({
 
   // Story & Ask AI state
   const [airStory, setAirStory] = useState<string>('');
-  const [storySource, setStorySource] = useState<'gemini' | 'deterministic' | null>(null);
+  const [storySource, setStorySource] = useState<'groq' | 'deterministic' | null>(null);
   const [askOpen, setAskOpen] = useState(false);
   const [askInput, setAskInput] = useState('');
   const [askAnswer, setAskAnswer] = useState<string | null>(null);
@@ -758,7 +758,7 @@ export function AnalyticsPage({
                   </div>
                   {storySource && (
                     <span className="rounded-full border border-emerald-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
-                      {storySource === 'gemini' ? 'Gemini AI' : 'Data Summary'}
+                      {storySource === 'groq' ? 'Groq AI' : 'Data Summary'}
                     </span>
                   )}
                 </div>

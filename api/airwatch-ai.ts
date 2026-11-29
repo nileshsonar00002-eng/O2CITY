@@ -128,6 +128,13 @@ async function resolveAuthoritativeStationContext(
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  if (req.method === 'GET') {
+    const configured = Boolean(process.env.GROQ_API_KEY?.trim());
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({ configured, provider: 'groq' });
+    return;
+  }
+
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
     return;

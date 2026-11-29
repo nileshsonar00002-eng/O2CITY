@@ -72,22 +72,22 @@ export function FloatingAQICard({
         <button
           type="button"
           onClick={() => setActiveTab('aqi')}
-          className={`inline-flex items-center gap-1 rounded-t-xl px-3 py-1 text-[11px] font-semibold transition-colors ${
+          className={`inline-flex items-center gap-1 rounded-t-xl px-3.5 py-1.5 text-[11px] font-semibold transition-all ${
             activeTab === 'aqi'
-              ? 'bg-white text-slate-900 shadow-sm'
-              : 'bg-white/80 text-slate-600 hover:bg-white/95'
+              ? 'bg-[#fbfefc] text-slate-900 shadow-sm ring-1 ring-emerald-200/70'
+              : 'bg-white/75 text-slate-600 backdrop-blur-sm hover:bg-white/95'
           }`}
         >
-          <Wind className="h-3 w-3 text-sky-500" aria-hidden="true" />
+          <Wind className="h-3 w-3 text-emerald-600" aria-hidden="true" />
           <span>AQI</span>
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('pollutants')}
-          className={`inline-flex items-center gap-1 rounded-t-xl px-3 py-1 text-[11px] font-semibold transition-colors ${
+          className={`inline-flex items-center gap-1 rounded-t-xl px-3.5 py-1.5 text-[11px] font-semibold transition-all ${
             activeTab === 'pollutants'
-              ? 'bg-white text-slate-900 shadow-sm'
-              : 'bg-white/80 text-slate-600 hover:bg-white/95'
+              ? 'bg-[#fbfefc] text-slate-900 shadow-sm ring-1 ring-emerald-200/70'
+              : 'bg-white/75 text-slate-600 backdrop-blur-sm hover:bg-white/95'
           }`}
         >
           <Activity className="h-3 w-3 text-amber-500" aria-hidden="true" />
@@ -96,22 +96,22 @@ export function FloatingAQICard({
         <button
           type="button"
           onClick={() => setActiveTab('weather')}
-          className={`inline-flex items-center gap-1 rounded-t-xl px-3 py-1 text-[11px] font-semibold transition-colors ${
+          className={`inline-flex items-center gap-1 rounded-t-xl px-3.5 py-1.5 text-[11px] font-semibold transition-all ${
             activeTab === 'weather'
-              ? 'bg-white text-slate-900 shadow-sm'
-              : 'bg-white/80 text-slate-600 hover:bg-white/95'
+              ? 'bg-[#fbfefc] text-slate-900 shadow-sm ring-1 ring-emerald-200/70'
+              : 'bg-white/75 text-slate-600 backdrop-blur-sm hover:bg-white/95'
           }`}
         >
-          <CloudSun className="h-3 w-3 text-sky-500" aria-hidden="true" />
+          <CloudSun className="h-3 w-3 text-cyan-600" aria-hidden="true" />
           <span>Weather</span>
         </button>
       </div>
 
       {/* Main Overlapping Card */}
       <div
-        className="relative overflow-hidden rounded-2xl rounded-tl-none border border-slate-200/80 bg-white shadow-xl shadow-slate-900/10"
+        className="relative overflow-hidden rounded-2xl rounded-tl-none border border-emerald-200/75 bg-[#fbfefc]/95 shadow-[0_22px_50px_-14px_rgba(6,78,59,0.2)] backdrop-blur-md"
         style={{
-          backgroundImage: `linear-gradient(180deg, #ffffff 22%, ${meta.colorHex}73 55%, ${meta.colorHex}cc 100%)`,
+          backgroundImage: `linear-gradient(180deg, rgba(251,254,252,0.97) 24%, ${meta.colorHex}59 60%, ${meta.colorHex}bf 100%)`,
         }}
       >
         {/* Subtle City Skyline Silhouette at Bottom */}

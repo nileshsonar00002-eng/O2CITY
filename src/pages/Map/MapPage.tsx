@@ -1,5 +1,5 @@
-import { RefreshCw, Search } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { AQIMap } from '../../components/AQIMap/AQIMap';
 import { MapStationSideCard } from '../../components/AQIStatus/MapStationSideCard';
 import { fetchStationHistory } from '../../services/aqiService';
@@ -16,25 +16,13 @@ interface MapPageProps {
 
 export function MapPage({
   stations,
-  cities,
   meta,
   isLoading,
   onRefresh,
 }: MapPageProps) {
-  const [searchTerm, setSearchTerm] = useState('');
   const [selectedStation, setSelectedStation] = useState<StationWithAQI | null>(null);
   const [history, setHistory] = useState<AQIHistoryPoint[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
-
-  const matchingCities = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase();
-    if (!q) return [];
-    return cities
-      .filter(
-        (c) => c.city.toLowerCase().includes(q) || c.state.toLowerCase().includes(q)
-      )
-      .slice(0, 6);
-  }, [cities, searchTerm]);
 
   useEffect(() => {
     if (!selectedStation) {
@@ -70,47 +58,6 @@ export function MapPage({
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <div className="relative w-full sm:w-64">
-            <label htmlFor="map-city-search" className="visually-hidden">
-              Search city on map
-            </label>
-            <Search
-              className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400"
-              aria-hidden="true"
-            />
-            <input
-              id="map-city-search"
-              type="search"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Jump to city..."
-              className="min-h-10 w-full rounded-xl border border-slate-200 bg-white py-2 pr-3 pl-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none"
-            />
-            {matchingCities.length > 0 && (
-              <ul className="absolute right-0 left-0 z-20 mt-1 rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
-                {matchingCities.map((c) => (
-                  <li key={`${c.city}-${c.state}`}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedStation(c.primaryStation);
-                        setSearchTerm(c.city);
-                      }}
-                      className="flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-left text-xs hover:bg-slate-50"
-                    >
-                      <span className="font-medium text-slate-900">
-                        {c.city}, {c.state}
-                      </span>
-                      <span className="font-mono font-semibold text-slate-700">
-                        {c.averageAqi ?? '—'}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
           <button
             type="button"
             onClick={() => void onRefresh()}
