@@ -4,12 +4,8 @@ import { Hero } from '../../components/Hero/Hero';
 import {
   CommunityIntelligenceSection,
   EverydayChoicesSection,
-  FinalCtaSection,
 } from '../../components/Home/CommunityAndCtaSections';
-import {
-  FamilyProfilesSection,
-  HomeAirSection,
-} from '../../components/Home/HomeAirAndProfilesSections';
+import { HomeAirSection } from '../../components/Home/HomeAirAndProfilesSections';
 import {
   DailyRoutineSection,
   IntroSection,
@@ -95,13 +91,11 @@ export function HomePage({
         onUseMyLocation={handleUseMyLocation}
       />
       <HomeAirSection />
-      <FamilyProfilesSection />
       <EverydayChoicesSection />
       <CommunityIntelligenceSection
         stationCount={stations.length}
         cityCount={cities.length}
       />
-      <FinalCtaSection />
     </>
   );
 }
