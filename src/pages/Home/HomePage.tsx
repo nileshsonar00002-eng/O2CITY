@@ -87,7 +87,13 @@ export function HomePage({
 
       <IntroSection />
       <DailyRoutineSection />
-      <MeetO2Section />
+      <MeetO2Section
+        station={activeStation}
+        distanceKm={activeDistance}
+        isLoading={isLoading}
+        locationStatus={locationStatus}
+        onUseMyLocation={handleUseMyLocation}
+      />
       <HomeAirSection />
       <FamilyProfilesSection />
       <EverydayChoicesSection />

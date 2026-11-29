@@ -1,62 +1,124 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
+import {
+  computeCategoryFromAqi,
+  computeIsDelayed,
+  executeAnalyticsAI,
+  executeFamilyChat,
+  executeFamilyPlan,
+  sanitizeStationContext,
+  type AirwatchRequestBody,
+  type FamilyStationContext,
+} from './_lib/o2AiLogic.js';
+import { getSupabaseAdminClient } from './_lib/supabaseAdmin.js';
+import { fetchCompactWeather } from './_lib/weather.js';
 
-export interface AnalyticsAIContext {
-  nationalAvgAqi: number | null;
-  nationalCategory: string;
-  activeStations: number;
-  monitoredCities: number;
-  veryPoorPlusCount: number;
-  veryPoorPlusPct: number;
-  changePct12h: number | null;
-  dominantPollutant: string | null;
-  worstStates: Array<{ state: string; averageAqi: number; changePct?: number | null }>;
-  cleanestStates: Array<{ state: string; averageAqi: number; changePct?: number | null }>;
-  forecastDirection: string;
+interface StationDbRow {
+  station_id: string;
+  station_name: string;
+  city: string;
+  state: string;
+  latitude: number;
+  longitude: number;
 }
 
-interface AirwatchRequestBody {
-  mode?: 'story' | 'ask';
-  question?: string;
-  context?: AnalyticsAIContext;
+interface AqiLatestDbRow {
+  aqi: number | null;
+  pm25: number | null;
+  pm10: number | null;
+  no2: number | null;
+  so2: number | null;
+  co: number | null;
+  o3: number | null;
+  nh3: number | null;
+  source_timestamp: string | null;
+  fetched_at: string | null;
+  data_status: string | null;
 }
 
-function buildDeterministicExplanation(
-  ctx: AnalyticsAIContext,
-  question?: string
-): string {
-  const aqiPart =
-    ctx.nationalAvgAqi !== null
-      ? `India's national average AQI is ${ctx.nationalAvgAqi} (${ctx.nationalCategory}) across ${ctx.activeStations} monitoring stations in ${ctx.monitoredCities} cities, with ${ctx.veryPoorPlusCount} stations (${ctx.veryPoorPlusPct}%) in Very Poor or Severe levels.`
-      : `O2CITY is tracking ${ctx.activeStations} stations across ${ctx.monitoredCities} cities.`;
-
-  const trendPart =
-    ctx.changePct12h !== null
-      ? `Over the available historical window, national AQI shifted by ${ctx.changePct12h > 0 ? `+${ctx.changePct12h}` : ctx.changePct12h}%${ctx.dominantPollutant ? `, driven primarily by ${ctx.dominantPollutant}` : ''}.`
-      : ctx.dominantPollutant
-        ? `${ctx.dominantPollutant} is currently the leading pollutant across reporting stations.`
-        : '';
-
-  const worst = ctx.worstStates[0];
-  const clean = ctx.cleanestStates[0];
-  const geoPart =
-    worst && clean
-      ? `${worst.state} (${worst.averageAqi} AQI) is among the most polluted states, while ${clean.state} (${clean.averageAqi} AQI) remains comparatively cleaner.`
-      : '';
-
-  const outlookPart =
-    ctx.forecastDirection && ctx.forecastDirection !== 'unavailable'
-      ? `Near-term statistical outlook points toward ${ctx.forecastDirection} conditions.`
-      : '';
-
-  if (question && question.toLowerCase().includes('state') && ctx.worstStates.length > 0) {
-    const topList = ctx.worstStates
-      .slice(0, 3)
-      .map((s) => `${s.state} (${s.averageAqi}${typeof s.changePct === 'number' ? `, ${s.changePct > 0 ? `+${s.changePct}` : s.changePct}%` : ''})`)
-      .join(', ');
-    return `Highest state-level averages right now are ${topList}. ${trendPart} ${outlookPart}`.trim();
+async function resolveAuthoritativeStationContext(
+  stationId: string | undefined,
+  fallbackContext?: Partial<FamilyStationContext> | null
+): Promise<FamilyStationContext> {
+  const sanitizedFallback = sanitizeStationContext(fallbackContext);
+  const trimmedId = typeof stationId === 'string' ? stationId.trim().slice(0, 120) : '';
+  if (!trimmedId) {
+    return sanitizedFallback;
   }
 
-  return [aqiPart, trendPart, geoPart, outlookPart].filter(Boolean).join(' ');
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) {
+    return sanitizedFallback;
+  }
+
+  try {
+    const [stationRes, latestRes] = await Promise.all([
+      supabase
+        .from('stations')
+        .select('station_id, station_name, city, state, latitude, longitude')
+        .eq('station_id', trimmedId)
+        .maybeSingle(),
+      supabase
+        .from('aqi_latest')
+        .select(
+          'aqi, pm25, pm10, no2, so2, co, o3, nh3, source_timestamp, fetched_at, data_status'
+        )
+        .eq('station_id', trimmedId)
+        .maybeSingle(),
+    ]);
+
+    const stationRow = stationRes.data as StationDbRow | null;
+    const latestRow = latestRes.data as AqiLatestDbRow | null;
+    if (!stationRow) {
+      return sanitizedFallback;
+    }
+
+    let tempC: number | null = sanitizedFallback.tempC;
+    if (
+      typeof stationRow.latitude === 'number' &&
+      typeof stationRow.longitude === 'number' &&
+      Number.isFinite(stationRow.latitude) &&
+      Number.isFinite(stationRow.longitude)
+    ) {
+      try {
+        const weather = await fetchCompactWeather(stationRow.latitude, stationRow.longitude);
+        tempC = weather.tempC;
+      } catch {
+        // Keep null/fallback temperature if WeatherAPI is unavailable; never invent temperature.
+      }
+    }
+
+    const aqi = typeof latestRow?.aqi === 'number' && Number.isFinite(latestRow.aqi)
+      ? latestRow.aqi
+      : null;
+    const sourceTimestamp = latestRow?.source_timestamp ?? null;
+    const fetchedAt = latestRow?.fetched_at ?? null;
+
+    return {
+      stationId: stationRow.station_id,
+      stationName: stationRow.station_name,
+      city: stationRow.city,
+      state: stationRow.state,
+      aqi,
+      aqiCategory: computeCategoryFromAqi(aqi),
+      tempC,
+      sourceTimestamp,
+      fetchedAt,
+      isDelayed:
+        latestRow?.data_status === 'delayed' ||
+        computeIsDelayed(sourceTimestamp, fetchedAt),
+      pollutants: {
+        pm25: latestRow?.pm25 ?? null,
+        pm10: latestRow?.pm10 ?? null,
+        no2: latestRow?.no2 ?? null,
+        so2: latestRow?.so2 ?? null,
+        co: latestRow?.co ?? null,
+        o3: latestRow?.o3 ?? null,
+        nh3: latestRow?.nh3 ?? null,
+      },
+    };
+  } catch {
+    return sanitizedFallback;
+  }
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -66,67 +128,38 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   const body = (req.body ?? {}) as AirwatchRequestBody;
-  const ctx = body.context;
-  if (!ctx || typeof ctx !== 'object') {
-    res.status(400).json({ error: 'Structured analytics context is required.' });
-    return;
-  }
 
-  const question = typeof body.question === 'string' ? body.question.trim().slice(0, 300) : '';
-  const fallbackAnswer = buildDeterministicExplanation(ctx, question);
-
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
-    res.status(200).json({
-      answer: fallbackAnswer,
-      source: 'deterministic',
-    });
-    return;
-  }
-
-  const systemInstruction =
-    'You are O2CITY Air Quality Intelligence. Explain air quality concisely in 2 to 4 plain sentences using ONLY the structured JSON metrics provided. NEVER invent numbers, percentages, forecasts, or locations not present in the JSON.';
-
-  const userPrompt = question
-    ? `Question: ${question}\n\nVerified O2CITY Analytics JSON:\n${JSON.stringify(ctx)}`
-    : `Summarize what changed, what is driving today's air quality, which areas are most affected, and what users should understand.\n\nVerified O2CITY Analytics JSON:\n${JSON.stringify(ctx)}`;
-
-  try {
-    const geminiRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(10_000),
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemInstruction }] },
-          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-          generationConfig: {
-            temperature: 0.2,
-            maxOutputTokens: 220,
-          },
-        }),
-      }
+  if (body.mode === 'family_chat') {
+    const stationContext = await resolveAuthoritativeStationContext(
+      body.stationId,
+      body.stationContext
     );
-
-    if (!geminiRes.ok) {
-      res.status(200).json({ answer: fallbackAnswer, source: 'deterministic' });
-      return;
-    }
-
-    const data = (await geminiRes.json()) as {
-      candidates?: Array<{
-        content?: { parts?: Array<{ text?: string }> };
-      }>;
-    };
-    const text = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-    if (!text) {
-      res.status(200).json({ answer: fallbackAnswer, source: 'deterministic' });
-      return;
-    }
-
-    res.status(200).json({ answer: text, source: 'gemini' });
-  } catch {
-    res.status(200).json({ answer: fallbackAnswer, source: 'deterministic' });
+    const result = await executeFamilyChat({
+      question: typeof body.question === 'string' ? body.question : '',
+      history: body.history,
+      stationContext,
+      familyProfile: body.familyProfile,
+    });
+    res.status(result.status).json(result.body);
+    return;
   }
+
+  if (body.mode === 'family_plan') {
+    const stationContext = await resolveAuthoritativeStationContext(
+      body.stationId,
+      body.stationContext
+    );
+    const result = await executeFamilyPlan({
+      stationContext,
+      familyProfile: body.familyProfile,
+    });
+    res.status(result.status).json(result.body);
+    return;
+  }
+
+  const result = await executeAnalyticsAI({
+    question: body.question,
+    context: body.context,
+  });
+  res.status(result.status).json(result.body);
 }
