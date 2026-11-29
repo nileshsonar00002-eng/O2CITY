@@ -77,10 +77,22 @@ export interface AIHandlerResult {
 
 export const GROQ_CHAT_COMPLETIONS_URL =
   'https://api.groq.com/openai/v1/chat/completions';
+export const GROQ_MODELS_URL = 'https://api.groq.com/openai/v1/models';
 export const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
+const PREFERRED_GROQ_MODELS = [
+  'llama-3.3-70b-versatile',
+  'llama-3.1-8b-instant',
+  'openai/gpt-oss-120b',
+  'openai/gpt-oss-20b',
+  'qwen/qwen3-32b',
+  'meta-llama/llama-4-scout-17b-16e-instruct',
+] as const;
+const NON_CHAT_MODEL_PATTERN = /(whisper|tts|guard|safeguard|embed|orpheus)/i;
 const MAX_HISTORY_TURNS = 6;
 const MAX_MESSAGE_CHARS = 350;
 const STALE_MINUTES_THRESHOLD = 180;
+
+let cachedDiscoveredGroqModel: string | null = null;
 
 export function computeCategoryFromAqi(aqi: number | null): string {
   if (aqi === null || !Number.isFinite(aqi)) return 'Unavailable';
@@ -320,6 +332,69 @@ function mapGroqHttpError(status: number): {
   };
 }
 
+async function discoverActiveGroqModel(
+  apiKey: string,
+  excludeModel: string,
+  fetchFn: typeof fetch
+): Promise<string | null> {
+  try {
+    const res = await fetchFn(GROQ_MODELS_URL, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(4_000),
+    });
+    if (!res.ok) return null;
+
+    const payload = (await res.json()) as {
+      data?: Array<{ id?: string; active?: boolean }>;
+    };
+    const candidates = (payload.data ?? [])
+      .filter(
+        (m): m is { id: string; active?: boolean } =>
+          typeof m.id === 'string' &&
+          m.id.trim().length > 0 &&
+          m.active !== false &&
+          m.id !== excludeModel &&
+          !NON_CHAT_MODEL_PATTERN.test(m.id)
+      )
+      .map((m) => m.id.trim());
+
+    if (candidates.length === 0) return null;
+
+    for (const preferred of PREFERRED_GROQ_MODELS) {
+      if (candidates.includes(preferred)) {
+        return preferred;
+      }
+    }
+    return candidates[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function postGroqCompletion(
+  apiKey: string,
+  model: string,
+  opts: CallGroqOptions,
+  fetchFn: typeof fetch
+): Promise<Response> {
+  return fetchFn(GROQ_CHAT_COMPLETIONS_URL, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    signal: AbortSignal.timeout(opts.timeoutMs ?? 8_500),
+    body: JSON.stringify({
+      model,
+      messages: opts.messages,
+      temperature: opts.temperature,
+      max_tokens: opts.maxTokens,
+      ...(opts.jsonMode ? { response_format: { type: 'json_object' } } : {}),
+    }),
+  });
+}
+
 async function callGroq(opts: CallGroqOptions): Promise<CallGroqOutcome> {
   const apiKey = opts.apiKey?.trim();
   if (!apiKey) {
@@ -331,25 +406,24 @@ async function callGroq(opts: CallGroqOptions): Promise<CallGroqOutcome> {
     };
   }
 
-  const model = resolveGroqModel(opts.model);
+  let model = !opts.model && cachedDiscoveredGroqModel
+    ? cachedDiscoveredGroqModel
+    : resolveGroqModel(opts.model);
   const fetchFn = opts.fetchImpl ?? fetch;
 
   try {
-    const groqRes = await fetchFn(GROQ_CHAT_COMPLETIONS_URL, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      signal: AbortSignal.timeout(opts.timeoutMs ?? 8_500),
-      body: JSON.stringify({
-        model,
-        messages: opts.messages,
-        temperature: opts.temperature,
-        max_tokens: opts.maxTokens,
-        ...(opts.jsonMode ? { response_format: { type: 'json_object' } } : {}),
-      }),
-    });
+    let groqRes = await postGroqCompletion(apiKey, model, opts, fetchFn);
+
+    if (groqRes.status === 404) {
+      const discovered = await discoverActiveGroqModel(apiKey, model, fetchFn);
+      if (discovered) {
+        model = discovered;
+        if (!opts.model) {
+          cachedDiscoveredGroqModel = discovered;
+        }
+        groqRes = await postGroqCompletion(apiKey, model, opts, fetchFn);
+      }
+    }
 
     if (!groqRes.ok) {
       const mapped = mapGroqHttpError(groqRes.status);

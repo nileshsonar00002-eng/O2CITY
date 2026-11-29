@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import {
   DEFAULT_GROQ_MODEL,
   GROQ_CHAT_COMPLETIONS_URL,
+  GROQ_MODELS_URL,
   executeAnalyticsAI,
   executeFamilyChat,
   executeFamilyPlan,
@@ -308,5 +309,52 @@ describe('O2 Groq AI integration logic', () => {
   it('Resolves GROQ_MODEL override or verified default model', () => {
     assert.equal(resolveGroqModel(undefined), process.env.GROQ_MODEL?.trim() || DEFAULT_GROQ_MODEL);
     assert.equal(resolveGroqModel('llama-3.1-8b-instant'), 'llama-3.1-8b-instant');
+  });
+
+  it('Discovers active chat model via GET /openai/v1/models when configured model returns 404', async () => {
+    const calls: Array<{ url: string; model?: string }> = [];
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === GROQ_MODELS_URL) {
+        calls.push({ url });
+        return new Response(
+          JSON.stringify({
+            data: [
+              { id: 'whisper-large-v3', active: true },
+              { id: 'llama-3.1-8b-instant', active: true },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      const body = JSON.parse(String(init?.body ?? '{}')) as { model?: string };
+      calls.push({ url, model: body.model });
+      if (body.model === 'bad-configured-model') {
+        return new Response('model not found', { status: 404 });
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: 'Discovered model works!' } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    const res = await executeFamilyChat({
+      question: 'How is the air?',
+      stationContext: makeStation({ aqi: 120 }),
+      apiKey: 'mock-key',
+      model: 'bad-configured-model',
+      fetchImpl,
+    });
+
+    assert.equal(res.status, 200);
+    assert.equal(res.body.answer, 'Discovered model works!');
+    assert.deepEqual(calls, [
+      { url: GROQ_CHAT_COMPLETIONS_URL, model: 'bad-configured-model' },
+      { url: GROQ_MODELS_URL },
+      { url: GROQ_CHAT_COMPLETIONS_URL, model: 'llama-3.1-8b-instant' },
+    ]);
   });
 });
