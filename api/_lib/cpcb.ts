@@ -188,6 +188,32 @@ export interface ParsedCPCBResult {
   readings: NormalizedAQI[];
   totalRawRecords: number;
   skippedCount: number;
+  pagesFetched?: number;
+  reportedTotal?: number;
+  distinctStates?: number;
+  validReadingsCount?: number;
+  paginationComplete?: boolean;
+  duplicateStationIds?: number;
+}
+
+export interface CPCBCompletenessThresholds {
+  minStations: number;
+  minStates: number;
+  minValidReadingsRatio: number;
+  baselineStationCount?: number;
+  minBaselineRatio: number;
+}
+
+export interface CPCBCompletenessReport {
+  ok: boolean;
+  reason?: string;
+  stationsCount: number;
+  distinctStates: number;
+  validReadingsCount: number;
+  validReadingsRatio: number;
+  paginationComplete: boolean;
+  duplicateStationIds: number;
+  validTimestampsCount: number;
 }
 
 export class CPCBError extends Error {
@@ -247,7 +273,8 @@ async function fetchCPCBPage(
   baseUrl: string,
   apiKey: string,
   offset: number,
-  limit: number
+  limit: number,
+  timeoutMs = 7_000
 ): Promise<{ records: CPCBRecordRaw[]; total: number }> {
   let url: URL;
   try {
@@ -265,7 +292,7 @@ async function fetchCPCBPage(
   try {
     response = await fetch(url.toString(), {
       headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(7_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
     const errorName = err instanceof Error ? err.name : 'UnknownError';
@@ -362,6 +389,261 @@ function logSafeBaseUrlDiagnostic(baseUrl: string): void {
 
 export const CPCB_PAGE_LIMIT = 1000;
 export const CPCB_MAX_PAGES = 6;
+const DEFAULT_CPCB_MIN_STATIONS = 250;
+const DEFAULT_CPCB_MIN_PARTIAL_STATIONS = 20;
+const DEFAULT_CPCB_MIN_STATES = 15;
+const DEFAULT_CPCB_MIN_VALID_READINGS_RATIO = 0.5;
+const DEFAULT_CPCB_MIN_BASELINE_RATIO = 0.55;
+
+function parseEnvPositiveNumber(raw: string | undefined, fallback: number): number {
+  if (!raw) return fallback;
+  const parsed = Number.parseFloat(raw.trim());
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+export function getCPCBCompletenessThresholds(
+  baselineStationCount?: number
+): CPCBCompletenessThresholds {
+  return {
+    minStations: Math.floor(
+      parseEnvPositiveNumber(process.env.CPCB_MIN_STATIONS, DEFAULT_CPCB_MIN_STATIONS)
+    ),
+    minStates: Math.floor(
+      parseEnvPositiveNumber(process.env.CPCB_MIN_STATES, DEFAULT_CPCB_MIN_STATES)
+    ),
+    minValidReadingsRatio: Math.min(
+      1,
+      parseEnvPositiveNumber(
+        process.env.CPCB_MIN_VALID_READINGS_RATIO,
+        DEFAULT_CPCB_MIN_VALID_READINGS_RATIO
+      )
+    ),
+    baselineStationCount,
+    minBaselineRatio: Math.min(
+      1,
+      parseEnvPositiveNumber(
+        process.env.CPCB_MIN_BASELINE_RATIO,
+        DEFAULT_CPCB_MIN_BASELINE_RATIO
+      )
+    ),
+  };
+}
+
+export function validateCPCBSnapshot(
+  result: ParsedCPCBResult,
+  thresholds: Partial<CPCBCompletenessThresholds> = {}
+): CPCBCompletenessReport {
+  const cfg = {
+    ...getCPCBCompletenessThresholds(thresholds.baselineStationCount),
+    ...thresholds,
+  };
+
+  const stationsCount = result.stations.length;
+  const distinctStates =
+    result.distinctStates ??
+    new Set(result.stations.map((s) => s.state.trim()).filter(Boolean)).size;
+
+  const validReadingsCount =
+    result.validReadingsCount ??
+    result.readings.filter((r) => r.aqi !== null && Number.isFinite(r.aqi) && r.aqi >= 0).length;
+  const validReadingsRatio = stationsCount > 0 ? validReadingsCount / stationsCount : 0;
+
+  const seenIds = new Set<string>();
+  let duplicateStationIds = result.duplicateStationIds ?? 0;
+  let invalidStationIds = 0;
+  for (const s of result.stations) {
+    if (!s.stationId || s.stationId.trim().length < 2) {
+      invalidStationIds += 1;
+    }
+    if (seenIds.has(s.stationId)) {
+      duplicateStationIds += 1;
+    }
+    seenIds.add(s.stationId);
+  }
+
+  const validTimestampsCount = result.readings.filter(
+    (r) => r.sourceTimestamp !== null && Number.isFinite(Date.parse(r.sourceTimestamp))
+  ).length;
+  const paginationComplete = result.paginationComplete ?? true;
+
+  const buildReport = (ok: boolean, reason?: string): CPCBCompletenessReport => ({
+    ok,
+    reason,
+    stationsCount,
+    distinctStates,
+    validReadingsCount,
+    validReadingsRatio: Math.round(validReadingsRatio * 1000) / 1000,
+    paginationComplete,
+    duplicateStationIds,
+    validTimestampsCount,
+  });
+
+  if (stationsCount === 0) {
+    return buildReport(false, 'No valid stations parsed from CPCB payload');
+  }
+  if (invalidStationIds > 0) {
+    return buildReport(false, `Found ${invalidStationIds} invalid station IDs`);
+  }
+  if (duplicateStationIds > 0) {
+    return buildReport(false, `Found ${duplicateStationIds} duplicate station IDs`);
+  }
+  if (!paginationComplete) {
+    return buildReport(false, 'CPCB pagination ended before collecting reported total');
+  }
+  if (stationsCount < cfg.minStations) {
+    return buildReport(
+      false,
+      `Station count ${stationsCount} is below completeness threshold ${cfg.minStations}`
+    );
+  }
+  if (distinctStates < cfg.minStates) {
+    return buildReport(
+      false,
+      `Distinct state count ${distinctStates} is below completeness threshold ${cfg.minStates}`
+    );
+  }
+  if (
+    cfg.baselineStationCount &&
+    cfg.baselineStationCount >= cfg.minStations &&
+    stationsCount < Math.floor(cfg.baselineStationCount * cfg.minBaselineRatio)
+  ) {
+    return buildReport(
+      false,
+      `Station count ${stationsCount} dropped sharply below baseline ${cfg.baselineStationCount}`
+    );
+  }
+  if (validReadingsRatio < cfg.minValidReadingsRatio) {
+    return buildReport(
+      false,
+      `Valid AQI reading coverage ${Math.round(validReadingsRatio * 100)}% is below ${Math.round(cfg.minValidReadingsRatio * 100)}%`
+    );
+  }
+  if (validTimestampsCount === 0) {
+    return buildReport(false, 'No valid source timestamps found in CPCB readings');
+  }
+
+  return buildReport(true);
+}
+
+export function isCompleteCPCBSnapshot(
+  result: ParsedCPCBResult,
+  thresholds: Partial<CPCBCompletenessThresholds> = {}
+): boolean {
+  return validateCPCBSnapshot(result, thresholds).ok;
+}
+
+/**
+ * Validates whether a CPCB snapshot is safe for station-level partial merging
+ * into an already-populated database (updates received valid stations while
+ * retaining missing stations' existing readings).
+ */
+export function validatePartialCPCBSnapshot(
+  result: ParsedCPCBResult,
+  minPartialStations = Math.floor(
+    parseEnvPositiveNumber(
+      process.env.CPCB_MIN_PARTIAL_STATIONS,
+      DEFAULT_CPCB_MIN_PARTIAL_STATIONS
+    )
+  )
+): CPCBCompletenessReport {
+  const fullReport = validateCPCBSnapshot(result);
+  if (fullReport.ok) {
+    return fullReport;
+  }
+
+  if (fullReport.stationsCount < minPartialStations) {
+    return {
+      ...fullReport,
+      ok: false,
+      reason: `Station count ${fullReport.stationsCount} is below partial merge minimum ${minPartialStations}`,
+    };
+  }
+  if (fullReport.duplicateStationIds > 0) {
+    return fullReport;
+  }
+  if (fullReport.validReadingsRatio < DEFAULT_CPCB_MIN_VALID_READINGS_RATIO) {
+    return fullReport;
+  }
+  if (fullReport.validTimestampsCount === 0) {
+    return fullReport;
+  }
+
+  return {
+    ...fullReport,
+    ok: true,
+    reason: undefined,
+  };
+}
+
+export interface CPCBPaginationMeta {
+  records: CPCBRecordRaw[];
+  pagesFetched: number;
+  reportedTotal: number;
+  paginationComplete: boolean;
+}
+
+export async function fetchAllCPCBRecordsWithMeta(
+  fetchPage: (
+    offset: number,
+    limit: number
+  ) => Promise<{ records: CPCBRecordRaw[]; total: number }>,
+  pageLimit = CPCB_PAGE_LIMIT,
+  maxPages = CPCB_MAX_PAGES,
+  totalBudgetMs?: number
+): Promise<CPCBPaginationMeta> {
+  const startedAt = Date.now();
+  const firstPage = await fetchPage(0, pageLimit);
+  const allRecords: CPCBRecordRaw[] = [...firstPage.records];
+  const initialTotal = firstPage.total;
+
+  if (firstPage.records.length === 0 || allRecords.length >= initialTotal) {
+    return {
+      records: allRecords,
+      pagesFetched: 1,
+      reportedTotal: initialTotal,
+      paginationComplete: firstPage.records.length > 0 && allRecords.length >= initialTotal,
+    };
+  }
+
+  let offset = firstPage.records.length;
+  let pagesFetched = 1;
+  let effectiveTotal = initialTotal;
+  let stoppedEarlyEmpty = false;
+
+  while (pagesFetched < maxPages && allRecords.length < effectiveTotal) {
+    if (totalBudgetMs && Date.now() - startedAt > totalBudgetMs) {
+      throw new CPCBError('CPCB_TIMEOUT', 'CPCB pagination exceeded request time budget', 504);
+    }
+
+    const nextPage = await fetchPage(offset, pageLimit);
+    pagesFetched += 1;
+
+    if (nextPage.records.length === 0) {
+      stoppedEarlyEmpty = true;
+      break;
+    }
+
+    allRecords.push(...nextPage.records);
+    offset += nextPage.records.length;
+
+    if (nextPage.total > 0) {
+      effectiveTotal = Math.min(initialTotal, nextPage.total);
+    }
+    if (allRecords.length >= effectiveTotal) {
+      break;
+    }
+  }
+
+  const paginationComplete =
+    !stoppedEarlyEmpty && allRecords.length > 0 && allRecords.length >= effectiveTotal;
+
+  return {
+    records: allRecords,
+    pagesFetched,
+    reportedTotal: effectiveTotal,
+    paginationComplete,
+  };
+}
 
 export async function fetchAllCPCBRecords(
   fetchPage: (
@@ -371,39 +653,20 @@ export async function fetchAllCPCBRecords(
   pageLimit = CPCB_PAGE_LIMIT,
   maxPages = CPCB_MAX_PAGES
 ): Promise<CPCBRecordRaw[]> {
-  const firstPage = await fetchPage(0, pageLimit);
-  const allRecords: CPCBRecordRaw[] = [...firstPage.records];
-  const initialTotal = firstPage.total;
-
-  if (firstPage.records.length === 0 || allRecords.length >= initialTotal) {
-    return allRecords;
-  }
-
-  let offset = firstPage.records.length;
-  let pagesFetched = 1;
-
-  while (pagesFetched < maxPages && allRecords.length < initialTotal) {
-    const nextPage = await fetchPage(offset, pageLimit);
-    pagesFetched += 1;
-
-    if (nextPage.records.length === 0) {
-      break;
-    }
-
-    allRecords.push(...nextPage.records);
-    offset += nextPage.records.length;
-
-    const effectiveTotal =
-      nextPage.total > 0 ? Math.min(initialTotal, nextPage.total) : initialTotal;
-    if (allRecords.length >= effectiveTotal) {
-      break;
-    }
-  }
-
-  return allRecords;
+  const meta = await fetchAllCPCBRecordsWithMeta(fetchPage, pageLimit, maxPages);
+  return meta.records;
 }
 
-export async function fetchCPCBData(): Promise<ParsedCPCBResult> {
+export interface FetchCPCBDataOptions {
+  baselineStationCount?: number;
+  pageTimeoutMs?: number;
+  totalBudgetMs?: number;
+  enforceCompleteness?: boolean;
+}
+
+export async function fetchCPCBData(
+  options: FetchCPCBDataOptions = {}
+): Promise<ParsedCPCBResult> {
   const apiKey = process.env.CPCB_API_KEY?.trim();
   const baseUrl =
     process.env.CPCB_API_BASE_URL?.trim() ||
@@ -414,10 +677,15 @@ export async function fetchCPCBData(): Promise<ParsedCPCBResult> {
   }
 
   logSafeBaseUrlDiagnostic(baseUrl);
+  console.info(JSON.stringify({ event: 'cpcb_fetch_started', timestamp: new Date().toISOString() }));
 
-  const allRecords = await fetchAllCPCBRecords((offset, limit) =>
-    fetchCPCBPage(baseUrl, apiKey, offset, limit)
+  const paginationMeta = await fetchAllCPCBRecordsWithMeta(
+    (offset, limit) => fetchCPCBPage(baseUrl, apiKey, offset, limit, options.pageTimeoutMs ?? 7_000),
+    CPCB_PAGE_LIMIT,
+    CPCB_MAX_PAGES,
+    options.totalBudgetMs
   );
+  const allRecords = paginationMeta.records;
 
   if (allRecords.length === 0) {
     throw new CPCBError('CPCB_EMPTY_DATASET', 'CPCB upstream returned an empty dataset', 502);
@@ -546,10 +814,55 @@ export async function fetchCPCBData(): Promise<ParsedCPCBResult> {
     });
   }
 
-  return {
+  const distinctStates = new Set(stations.map((s) => s.state.trim()).filter(Boolean)).size;
+  const validReadingsCount = readings.filter(
+    (r) => r.aqi !== null && Number.isFinite(r.aqi) && r.aqi >= 0
+  ).length;
+  const sortedTimestamps = readings
+    .map((r) => r.sourceTimestamp)
+    .filter((ts): ts is string => Boolean(ts))
+    .sort();
+
+  const result: ParsedCPCBResult = {
     stations,
     readings,
     totalRawRecords: allRecords.length,
     skippedCount,
+    pagesFetched: paginationMeta.pagesFetched,
+    reportedTotal: paginationMeta.reportedTotal,
+    distinctStates,
+    validReadingsCount,
+    paginationComplete: paginationMeta.paginationComplete,
+    duplicateStationIds: 0,
   };
+
+  const report = validateCPCBSnapshot(result, {
+    baselineStationCount: options.baselineStationCount,
+  });
+
+  console.info(
+    JSON.stringify({
+      event: 'cpcb_fetch_summary',
+      pagesFetched: paginationMeta.pagesFetched,
+      rawRecords: allRecords.length,
+      reportedTotal: paginationMeta.reportedTotal,
+      mergedStations: stations.length,
+      distinctStates,
+      validReadings: validReadingsCount,
+      oldestSourceTimestamp: sortedTimestamps[0] ?? null,
+      newestSourceTimestamp: sortedTimestamps[sortedTimestamps.length - 1] ?? null,
+      completenessOk: report.ok,
+      completenessReason: report.reason ?? null,
+    })
+  );
+
+  if (options.enforceCompleteness !== false && !report.ok) {
+    throw new CPCBError(
+      'CPCB_PARTIAL_DATASET',
+      report.reason ?? 'CPCB upstream returned an incomplete dataset',
+      502
+    );
+  }
+
+  return result;
 }

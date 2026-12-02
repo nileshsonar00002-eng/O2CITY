@@ -1,16 +1,42 @@
 import type { AQIHistoryPoint, AQIResponseMeta } from '../types/aqi';
 import type { CitySummary, StationWithAQI } from '../types/station';
-import { getAQICategory } from '../utils/aqi';
-import { fetchLatestFromFirestore } from './firebaseService';
+import { getAQICategory } from '../utils/aqi.ts';
+
+export const MAX_FIRESTORE_AGE_MS = 6 * 60 * 60 * 1000;
 
 export interface LatestAQIResponse {
   stations: StationWithAQI[];
   meta: AQIResponseMeta;
 }
 
-export async function fetchLatestAQI(): Promise<LatestAQIResponse> {
+export interface FetchLatestAQIDeps {
+  fetchImpl?: typeof fetch;
+  fetchFirestoreImpl?: () => Promise<{
+    stations: StationWithAQI[];
+    lastUpdated: string | null;
+  }>;
+  nowMs?: number;
+  maxFirestoreAgeMs?: number;
+}
+
+export function isFirestoreSnapshotFresh(
+  lastUpdated: string | null | undefined,
+  nowMs = Date.now(),
+  maxAgeMs = MAX_FIRESTORE_AGE_MS
+): boolean {
+  if (!lastUpdated) return false;
+  const parsedMs = Date.parse(lastUpdated);
+  if (!Number.isFinite(parsedMs)) return false;
+  return nowMs - parsedMs <= maxAgeMs;
+}
+
+export async function fetchLatestAQI(deps: FetchLatestAQIDeps = {}): Promise<LatestAQIResponse> {
+  const fetchFn = deps.fetchImpl ?? fetch;
+  const nowMs = deps.nowMs ?? Date.now();
+  const maxFirestoreAgeMs = deps.maxFirestoreAgeMs ?? MAX_FIRESTORE_AGE_MS;
+
   try {
-    const response = await fetch('/api/stations/latest', {
+    const response = await fetchFn('/api/stations/latest', {
       headers: { Accept: 'application/json' },
     });
 
@@ -20,7 +46,7 @@ export async function fetchLatestAQI(): Promise<LatestAQIResponse> {
         lastUpdated?: string | null;
         dataStatus?: LatestAQIResponse['meta']['dataStatus'];
       };
-      if (Array.isArray(data.stations)) {
+      if (Array.isArray(data.stations) && data.stations.length > 0) {
         return {
           stations: data.stations,
           meta: data.meta ?? {
@@ -33,18 +59,24 @@ export async function fetchLatestAQI(): Promise<LatestAQIResponse> {
       }
     }
   } catch {
-    // Fall through to Firestore client fallback if configured
+    // Fall through to freshness-checked Firestore fallback if configured
   }
 
   try {
-    const firestoreData = await fetchLatestFromFirestore();
-    if (firestoreData.stations.length > 0) {
+    const fetchFirestore =
+      deps.fetchFirestoreImpl ??
+      (await import('./firebaseService')).fetchLatestFromFirestore;
+    const firestoreData = await fetchFirestore();
+    if (
+      firestoreData.stations.length > 0 &&
+      isFirestoreSnapshotFresh(firestoreData.lastUpdated, nowMs, maxFirestoreAgeMs)
+    ) {
       return {
         stations: firestoreData.stations,
         meta: {
           totalStations: firestoreData.stations.length,
           lastUpdated: firestoreData.lastUpdated,
-          dataStatus: 'live',
+          dataStatus: 'delayed',
           source: 'Firebase Firestore',
         },
       };

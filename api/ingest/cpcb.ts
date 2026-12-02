@@ -1,105 +1,56 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { CPCBError, fetchCPCBData } from '../_lib/cpcb.js';
-import { DatabaseIngestError, persistIngestedData } from '../_lib/ingestService.js';
-import { isSupabaseConfigured } from '../_lib/supabaseAdmin.js';
+import {
+  fetchCPCBData,
+  validateCPCBSnapshot,
+  validatePartialCPCBSnapshot,
+} from '../_lib/cpcb.js';
+import { executeCpcbIngestRequest } from '../_lib/ingestHandler.js';
+import { persistIngestedData } from '../_lib/ingestService.js';
+import { getSupabaseAdminClient, isSupabaseConfigured } from '../_lib/supabaseAdmin.js';
 
-function isAuthorizedIngestion(req: VercelRequest): boolean {
-  const expectedSecret =
-    process.env.CRON_SECRET?.trim() || process.env.INGEST_CRON_SECRET?.trim();
-  const authHeader = req.headers.authorization ?? '';
-
-  if (expectedSecret) {
-    return authHeader === `Bearer ${expectedSecret}`;
-  }
-
-  const isProd = process.env.VERCEL === '1' || process.env.NODE_ENV === 'production';
-  return !isProd;
+async function readActiveStationCount(): Promise<number | undefined> {
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) return undefined;
+  const { count, error } = await supabase
+    .from('stations')
+    .select('station_id', { count: 'exact', head: true })
+    .eq('active', true);
+  if (error || typeof count !== 'number') return undefined;
+  return count;
 }
 
-function logSafeError(stage: string, code: string, message: string, durationMs: number): void {
-  console.error(
-    JSON.stringify({
-      event: 'cpcb_ingest_failed',
-      stage,
-      code,
-      message,
-      durationMs,
-      timestamp: new Date().toISOString(),
-    })
-  );
+async function readLastIngestTimestamp(): Promise<string | null> {
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) return null;
+  const { data, error } = await supabase
+    .from('aqi_latest')
+    .select('fetched_at')
+    .order('fetched_at', { ascending: false })
+    .limit(1);
+  if (error || !Array.isArray(data) || data.length === 0) return null;
+  const row = data[0] as { fetched_at?: string | null };
+  return row.fetched_at ?? null;
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  const startedAt = Date.now();
+  const result = await executeCpcbIngestRequest({
+    method: req.method,
+    authHeader: req.headers.authorization,
+    authEnv: {
+      cronSecret: process.env.CRON_SECRET,
+      ingestCronSecret: process.env.INGEST_CRON_SECRET,
+      isProd: process.env.VERCEL === '1' || process.env.NODE_ENV === 'production',
+    },
+    supabaseConfigured: isSupabaseConfigured(),
+    cpcbConfigured: Boolean(process.env.CPCB_API_KEY?.trim()),
+    getBaselineCount: readActiveStationCount,
+    getLastIngestAt: readLastIngestTimestamp,
+    fetchCPCB: fetchCPCBData,
+    validateSnapshot: validateCPCBSnapshot,
+    validatePartialSnapshot: validatePartialCPCBSnapshot,
+    persistData: persistIngestedData,
+  });
 
-  if (req.method !== 'POST' && req.method !== 'GET') {
-    res.status(405).json({ success: false, error: 'Method not allowed' });
-    return;
-  }
-
-  if (!isAuthorizedIngestion(req)) {
-    res.status(401).json({ success: false, error: 'Unauthorized' });
-    return;
-  }
-
-  if (!isSupabaseConfigured()) {
-    logSafeError('CONFIG', 'SUPABASE_ENV_MISSING', 'Supabase server env vars missing', Date.now() - startedAt);
-    res.status(503).json({
-      success: false,
-      stage: 'CONFIG',
-      code: 'SUPABASE_ENV_MISSING',
-      error: 'Server database credentials are not configured',
-    });
-    return;
-  }
-
-  if (!process.env.CPCB_API_KEY?.trim()) {
-    logSafeError('CONFIG', 'CPCB_ENV_MISSING', 'CPCB_API_KEY missing', Date.now() - startedAt);
-    res.status(503).json({
-      success: false,
-      stage: 'CONFIG',
-      code: 'CPCB_ENV_MISSING',
-      error: 'CPCB API credentials are not configured',
-    });
-    return;
-  }
-
-  try {
-    const { stations, readings, skippedCount } = await fetchCPCBData();
-    const summary = await persistIngestedData(stations, readings, skippedCount);
-    res.status(200).json(summary);
-  } catch (err) {
-    const durationMs = Date.now() - startedAt;
-
-    if (err instanceof CPCBError) {
-      logSafeError('CPCB_FETCH', err.code, err.message, durationMs);
-      res.status(err.statusCode).json({
-        success: false,
-        stage: 'CPCB_FETCH',
-        code: err.code,
-        error: err.message,
-      });
-      return;
-    }
-
-    if (err instanceof DatabaseIngestError) {
-      logSafeError('SUPABASE_WRITE', err.code, err.message, durationMs);
-      res.status(500).json({
-        success: false,
-        stage: 'SUPABASE_WRITE',
-        code: err.code,
-        error: err.message,
-      });
-      return;
-    }
-
-    const safeMessage = err instanceof Error ? err.name : 'Unexpected error';
-    logSafeError('UNKNOWN', 'INTERNAL_ERROR', safeMessage, durationMs);
-    res.status(500).json({
-      success: false,
-      stage: 'UNKNOWN',
-      code: 'INTERNAL_ERROR',
-      error: 'CPCB ingestion failed due to an internal server error.',
-    });
-  }
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(result.status).json(result.body);
 }

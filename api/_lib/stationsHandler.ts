@@ -1,15 +1,14 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import {
-  CPCBError,
   fetchCPCBData,
+  validateCPCBSnapshot,
   type AQICategory,
   type NormalizedAQI,
   type NormalizedStation,
 } from './cpcb.js';
-import { DatabaseIngestError, persistIngestedData } from './ingestService.js';
+import { persistIngestedData } from './ingestService.js';
+import { NO_STORE_CACHE_CONTROL, resolveLatestStationsState } from './stationsState.js';
 import { getSupabaseAdminClient } from './supabaseAdmin.js';
-
-const STALE_THRESHOLD_MS = 65 * 60_000;
 
 interface StationRow {
   station_id: string;
@@ -107,8 +106,6 @@ export async function handleLatestStations(req: VercelRequest, res: VercelRespon
     return;
   }
 
-  res.setHeader('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600');
-
   const supabase = getSupabaseAdminClient();
   if (!supabase) {
     logSafeStationsError(
@@ -117,6 +114,7 @@ export async function handleLatestStations(req: VercelRequest, res: VercelRespon
       'Supabase server credentials missing',
       Date.now() - startedAt
     );
+    res.setHeader('Cache-Control', NO_STORE_CACHE_CONTROL);
     res.status(500).json({
       stage: 'SUPABASE_INIT',
       code: 'SUPABASE_NOT_CONFIGURED',
@@ -162,6 +160,7 @@ export async function handleLatestStations(req: VercelRequest, res: VercelRespon
   } catch (err) {
     const code = extractErrorCode(err);
     logSafeStationsError('SUPABASE_READ', code, 'Supabase read failed', Date.now() - startedAt);
+    res.setHeader('Cache-Control', NO_STORE_CACHE_CONTROL);
     res.status(500).json({
       stage: 'SUPABASE_READ',
       code,
@@ -170,42 +169,44 @@ export async function handleLatestStations(req: VercelRequest, res: VercelRespon
     return;
   }
 
-  const isStale =
-    stations.length === 0 ||
-    !latestFetchedAt ||
-    Date.now() - Date.parse(latestFetchedAt) > STALE_THRESHOLD_MS;
+  const resolved = await resolveLatestStationsState({
+    stations,
+    readingsMap,
+    latestFetchedAt,
+    cpcbConfigured: Boolean(process.env.CPCB_API_KEY?.trim()),
+    fetchFresh: fetchCPCBData,
+    validateFresh: validateCPCBSnapshot,
+    persistFresh: persistIngestedData,
+  });
 
-  if (isStale && process.env.CPCB_API_KEY?.trim()) {
-    try {
-      const fresh = await fetchCPCBData();
-      if (fresh.stations.length > 0) {
-        stations = fresh.stations;
-        readingsMap = new Map(fresh.readings.map((r) => [r.stationId, r]));
-        latestFetchedAt = fresh.readings[0]?.fetchedAt ?? new Date().toISOString();
-        await persistIngestedData(fresh.stations, fresh.readings, fresh.skippedCount);
-      }
-    } catch (err) {
-      const code =
-        err instanceof CPCBError || err instanceof DatabaseIngestError
-          ? err.code
-          : extractErrorCode(err);
-      logSafeStationsError(
-        err instanceof DatabaseIngestError ? 'SUPABASE_WRITE' : 'CPCB_FETCH',
-        code,
-        'Background refresh failed; falling back to cached stations if available',
-        Date.now() - startedAt
-      );
-
-      if (stations.length > 0) {
-        for (const [id, reading] of readingsMap.entries()) {
-          readingsMap.set(id, { ...reading, dataStatus: 'delayed' });
-        }
-      }
-    }
+  if (resolved.errorCode) {
+    logSafeStationsError(
+      resolved.errorCode === 'SUPABASE_STATIONS_WRITE_FAILED' ||
+        resolved.errorCode === 'SUPABASE_LATEST_WRITE_FAILED' ||
+        resolved.errorCode === 'SUPABASE_HISTORY_WRITE_FAILED'
+        ? 'SUPABASE_WRITE'
+        : 'CPCB_FETCH',
+      resolved.errorCode,
+      resolved.fallbackUsed === 'supabase_cached'
+        ? 'Refresh rejected or failed; serving cached complete Supabase stations'
+        : 'Refresh failed with no cached stations available',
+      Date.now() - startedAt
+    );
   }
 
-  const combined = stations.map((station) => {
-    const reading = readingsMap.get(station.stationId);
+  res.setHeader('Cache-Control', resolved.cacheControl);
+
+  if (resolved.status !== 200) {
+    res.status(resolved.status).json({
+      stage: 'CPCB_FETCH',
+      code: resolved.errorCode ?? 'NO_COMPLETE_DATASET',
+      error: resolved.errorMessage ?? 'Unable to fetch complete air-quality dataset.',
+    });
+    return;
+  }
+
+  const combined = resolved.stations.map((station) => {
+    const reading = resolved.readingsMap.get(station.stationId);
     return {
       ...station,
       aqi: reading?.aqi ?? null,
@@ -235,11 +236,11 @@ export async function handleLatestStations(req: VercelRequest, res: VercelRespon
   res.status(200).json({
     stations: combined,
     count: combined.length,
-    lastUpdated: latestFetchedAt,
+    lastUpdated: resolved.latestFetchedAt,
     dataStatus: overallStatus,
     meta: {
       totalStations: combined.length,
-      lastUpdated: latestFetchedAt,
+      lastUpdated: resolved.latestFetchedAt,
       dataStatus: overallStatus,
       source: 'CPCB / data.gov.in via O2CITY',
     },

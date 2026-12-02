@@ -1,10 +1,12 @@
 import type { NormalizedAQI, NormalizedStation } from './cpcb.js';
+import { filterChangedHistoryReadings } from './ingestHandler.js';
 import { getSupabaseAdminClient } from './supabaseAdmin.js';
 
 export interface IngestSummary {
   success: boolean;
   stationsProcessed: number;
   updated: number;
+  historyInserted?: number;
   skipped: number;
   timestamp: string;
 }
@@ -122,6 +124,28 @@ export async function persistIngestedData(
   }
   const stationRows = Array.from(stationMap.values());
 
+  const existingSourceTimestamps = new Map<string, string | null>();
+  try {
+    const { data: existingLatest } = await supabase
+      .from('aqi_latest')
+      .select('station_id, source_timestamp')
+      .limit(2000);
+    for (const row of (existingLatest ?? []) as Array<{
+      station_id: string;
+      source_timestamp: string | null;
+    }>) {
+      existingSourceTimestamps.set(row.station_id, row.source_timestamp);
+    }
+  } catch {
+    // Non-fatal: fall back to upserting all valid readings by (station_id, bucket_at)
+  }
+
+  const changedHistoryReadings = filterChangedHistoryReadings(
+    readings,
+    existingSourceTimestamps
+  );
+  const changedHistorySet = new Set(changedHistoryReadings.map((r) => r.stationId));
+
   const latestMap = new Map<string, AqiLatestUpsertRow>();
   const historyMap = new Map<string, AqiHistoryUpsertRow>();
 
@@ -143,7 +167,7 @@ export async function persistIngestedData(
       updated_at: nowIso,
     });
 
-    if (r.aqi !== null) {
+    if (r.aqi !== null && changedHistorySet.has(r.stationId)) {
       const bucketAt = computeUtcHourBucket(r.fetchedAt);
       historyMap.set(`${r.stationId}__${bucketAt}`, {
         station_id: r.stationId,
@@ -215,6 +239,7 @@ export async function persistIngestedData(
     success: true,
     stationsProcessed: stationRows.length,
     updated: latestRows.length,
+    historyInserted: historyRows.length,
     skipped: skippedCount,
     timestamp: new Date().toISOString(),
   };

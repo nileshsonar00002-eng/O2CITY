@@ -1,6 +1,6 @@
 import { getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import { collection, getDocs, getFirestore, query, where, type Firestore } from 'firebase/firestore';
-import { isFirebaseConfigured, publicConfig } from '../config/env';
+import { isFirebaseConfigured, publicConfig } from '../config/env.ts';
 import type { AQIReading } from '../types/aqi';
 import type { MonitoringStation, StationWithAQI } from '../types/station';
 
