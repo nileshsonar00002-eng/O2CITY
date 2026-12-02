@@ -72,18 +72,14 @@ function buildSnapshot(stateCount: number, stationsPerState: number, ts: string)
 describe('Vercel Cron CPCB ingestion', () => {
   const ts = '2026-12-02T06:00:00.000Z';
 
-  it('configures a valid 30-minute Vercel cron job in vercel.json', () => {
+  it('keeps vercel.json free of Hobby-incompatible crons configuration', () => {
     const vercelPath = path.resolve(process.cwd(), 'vercel.json');
     const config = JSON.parse(fs.readFileSync(vercelPath, 'utf8')) as {
       crons?: Array<{ path: string; schedule: string }>;
+      rewrites?: Array<{ source: string; destination: string }>;
     };
-    assert.ok(Array.isArray(config.crons));
-    assert.deepEqual(config.crons, [
-      {
-        path: '/api/ingest/cpcb',
-        schedule: '*/30 * * * *',
-      },
-    ]);
+    assert.equal(config.crons, undefined);
+    assert.ok(Array.isArray(config.rewrites));
   });
 
   it('authorizes valid Bearer CRON_SECRET and rejects unauthorized requests', async () => {
