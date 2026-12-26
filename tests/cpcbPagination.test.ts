@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { fetchAllCPCBRecords } from '../api/_lib/cpcb.ts';
+import {
+  classifyAQI,
+  computeStationAqiFromSubIndices,
+  fetchAllCPCBRecords,
+} from '../api/_lib/cpcb.ts';
 
 function makeRows(count: number, startId = 0) {
   return Array.from({ length: count }, (_, idx) => ({
@@ -88,5 +92,48 @@ describe('fetchAllCPCBRecords pagination', () => {
 
     assert.equal(calls.length, 2);
     assert.equal(rows.length, 1000);
+  });
+});
+
+describe('computeStationAqiFromSubIndices', () => {
+  it('matches official CPCB AQI as max of reported 24h sub-indices (Hadapsar example = 229 Poor)', () => {
+    const aqi = computeStationAqiFromSubIndices({
+      pm25: 229,
+      pm10: 143,
+      no2: 83,
+      so2: null,
+      co: 83,
+      o3: 17,
+      nh3: null,
+    });
+    assert.equal(aqi, 229);
+    assert.equal(classifyAQI(aqi), 'Poor');
+  });
+
+  it('caps sub-indices at 500 and returns null when all pollutants are null', () => {
+    assert.equal(
+      computeStationAqiFromSubIndices({
+        pm25: 612,
+        pm10: 320,
+        no2: null,
+        so2: null,
+        co: null,
+        o3: null,
+        nh3: null,
+      }),
+      500
+    );
+    assert.equal(
+      computeStationAqiFromSubIndices({
+        pm25: null,
+        pm10: null,
+        no2: null,
+        so2: null,
+        co: null,
+        o3: null,
+        nh3: null,
+      }),
+      null
+    );
   });
 });

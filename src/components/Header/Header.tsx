@@ -11,6 +11,7 @@ const NAV_ITEMS = [
   { to: '/', label: 'Home' },
   { to: '/map', label: 'Map' },
   { to: '/analytics', label: 'Analytics' },
+  { to: '/agent', label: 'O2 Agent' },
   { to: '/about', label: 'About' },
   { to: '/help', label: 'Help' },
 ] as const;

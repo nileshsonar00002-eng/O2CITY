@@ -53,77 +53,17 @@ export interface NormalizedAQI {
   dataStatus: 'live' | 'delayed' | 'unavailable';
 }
 
-interface Breakpoint {
-  cLow: number;
-  cHigh: number;
-  iLow: number;
-  iHigh: number;
-}
-
-// Official Indian National AQI (CPCB) breakpoints
-const PM25_BREAKPOINTS: readonly Breakpoint[] = [
-  { cLow: 0, cHigh: 30, iLow: 0, iHigh: 50 },
-  { cLow: 31, cHigh: 60, iLow: 51, iHigh: 100 },
-  { cLow: 61, cHigh: 90, iLow: 101, iHigh: 200 },
-  { cLow: 91, cHigh: 120, iLow: 201, iHigh: 300 },
-  { cLow: 121, cHigh: 250, iLow: 301, iHigh: 400 },
-  { cLow: 251, cHigh: 500, iLow: 401, iHigh: 500 },
-];
-
-const PM10_BREAKPOINTS: readonly Breakpoint[] = [
-  { cLow: 0, cHigh: 50, iLow: 0, iHigh: 50 },
-  { cLow: 51, cHigh: 100, iLow: 51, iHigh: 100 },
-  { cLow: 101, cHigh: 250, iLow: 101, iHigh: 200 },
-  { cLow: 251, cHigh: 350, iLow: 201, iHigh: 300 },
-  { cLow: 351, cHigh: 430, iLow: 301, iHigh: 400 },
-  { cLow: 431, cHigh: 600, iLow: 401, iHigh: 500 },
-];
-
-const NO2_BREAKPOINTS: readonly Breakpoint[] = [
-  { cLow: 0, cHigh: 40, iLow: 0, iHigh: 50 },
-  { cLow: 41, cHigh: 80, iLow: 51, iHigh: 100 },
-  { cLow: 81, cHigh: 180, iLow: 101, iHigh: 200 },
-  { cLow: 181, cHigh: 280, iLow: 201, iHigh: 300 },
-  { cLow: 281, cHigh: 400, iLow: 301, iHigh: 400 },
-  { cLow: 401, cHigh: 800, iLow: 401, iHigh: 500 },
-];
-
-const SO2_BREAKPOINTS: readonly Breakpoint[] = [
-  { cLow: 0, cHigh: 40, iLow: 0, iHigh: 50 },
-  { cLow: 41, cHigh: 80, iLow: 51, iHigh: 100 },
-  { cLow: 81, cHigh: 380, iLow: 101, iHigh: 200 },
-  { cLow: 381, cHigh: 800, iLow: 201, iHigh: 300 },
-  { cLow: 801, cHigh: 1600, iLow: 301, iHigh: 400 },
-  { cLow: 1601, cHigh: 2620, iLow: 401, iHigh: 500 },
-];
-
-const O3_BREAKPOINTS: readonly Breakpoint[] = [
-  { cLow: 0, cHigh: 50, iLow: 0, iHigh: 50 },
-  { cLow: 51, cHigh: 100, iLow: 51, iHigh: 100 },
-  { cLow: 101, cHigh: 168, iLow: 101, iHigh: 200 },
-  { cLow: 169, cHigh: 208, iLow: 201, iHigh: 300 },
-  { cLow: 209, cHigh: 748, iLow: 301, iHigh: 400 },
-  { cLow: 749, cHigh: 1000, iLow: 401, iHigh: 500 },
-];
-
-const NH3_BREAKPOINTS: readonly Breakpoint[] = [
-  { cLow: 0, cHigh: 200, iLow: 0, iHigh: 50 },
-  { cLow: 201, cHigh: 400, iLow: 51, iHigh: 100 },
-  { cLow: 401, cHigh: 800, iLow: 101, iHigh: 200 },
-  { cLow: 801, cHigh: 1200, iLow: 201, iHigh: 300 },
-  { cLow: 1201, cHigh: 1800, iLow: 301, iHigh: 400 },
-  { cLow: 1801, cHigh: 2400, iLow: 401, iHigh: 500 },
-];
-
-function computeSubIndex(value: number | null, table: readonly Breakpoint[]): number | null {
-  if (value === null || !Number.isFinite(value) || value < 0) return null;
-  for (const bp of table) {
-    if (value <= bp.cHigh) {
-      const ratio = (value - bp.cLow) / Math.max(1, bp.cHigh - bp.cLow);
-      return Math.round(bp.iLow + ratio * (bp.iHigh - bp.iLow));
-    }
-  }
-  return 500;
+/**
+ * CPCB / data.gov.in `pollutant_avg` values are already 24-hour AQI sub-indices.
+ * Official CPCB station AQI is the maximum across all available pollutant sub-indices (capped at 500).
+ */
+export function computeStationAqiFromSubIndices(
+  pollutants: NormalizedAQI['pollutants']
+): number | null {
+  const subIndices = Object.values(pollutants)
+    .filter((v): v is number => v !== null && Number.isFinite(v) && v >= 0)
+    .map((v) => Math.min(500, Math.round(v)));
+  return subIndices.length > 0 ? Math.max(...subIndices) : null;
 }
 
 export function classifyAQI(aqi: number | null): AQICategory {
@@ -790,16 +730,7 @@ export async function fetchCPCBData(
   const readings: NormalizedAQI[] = [];
 
   for (const { station, pollutants, sourceTimestamp } of stationMap.values()) {
-    const subIndices = [
-      computeSubIndex(pollutants.pm25, PM25_BREAKPOINTS),
-      computeSubIndex(pollutants.pm10, PM10_BREAKPOINTS),
-      computeSubIndex(pollutants.no2, NO2_BREAKPOINTS),
-      computeSubIndex(pollutants.so2, SO2_BREAKPOINTS),
-      computeSubIndex(pollutants.o3, O3_BREAKPOINTS),
-      computeSubIndex(pollutants.nh3, NH3_BREAKPOINTS),
-    ].filter((v): v is number => v !== null);
-
-    const aqi = subIndices.length > 0 ? Math.max(...subIndices) : null;
+    const aqi = computeStationAqiFromSubIndices(pollutants);
     const aqiCategory = classifyAQI(aqi);
 
     stations.push(station);
